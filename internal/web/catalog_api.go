@@ -6,11 +6,14 @@
 package web
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/shirtbrotherlabs/LatentTone/internal/affinity"
 	"github.com/shirtbrotherlabs/LatentTone/internal/db"
 )
 
@@ -178,9 +181,77 @@ func (s *Server) handleCatalogTracks(w http.ResponseWriter, r *http.Request, res
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
+	if len(rest) >= 2 && rest[1] == "neighbors" {
+		s.handleCatalogTrackNeighbors(w, r, id)
+		return
+	}
+	if len(rest) > 1 {
+		http.NotFound(w, r)
+		return
+	}
 	row := trackJSON(t)
 	s.enrichTrackMaps(r, []map[string]any{row})
 	writeJSON(w, http.StatusOK, row)
+}
+
+// handleCatalogTrackNeighbors returns top-k cosine neighbors for a seed track.
+// Uses Lance ANN when configured (via Server.lanceStore), else flat catalog scan.
+func (s *Server) handleCatalogTrackNeighbors(w http.ResponseWriter, r *http.Request, seedID int64) {
+	k := queryInt(r, "k", 12)
+	if k < 4 {
+		k = 4
+	}
+	if k > 24 {
+		k = 24
+	}
+
+	vec, err := s.DB.GetTrackVector(seedID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if vec == nil || vec.Status != db.VecReady || len(vec.Embedding) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"seed_id":   seedID,
+			"neighbors": []map[string]any{},
+			"reason":    "acoustic identity not ready",
+		})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	ns, err := affinity.NeighborsWithStore(ctx, s.DB, s.lanceStore(), seedID, k)
+	if err != nil {
+		reason := "acoustic identity not ready"
+		if ctx.Err() != nil {
+			reason = "neighbor search timed out"
+		} else if strings.Contains(err.Error(), "lancedb") {
+			reason = "neighbor search unavailable"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"seed_id":   seedID,
+			"neighbors": []map[string]any{},
+			"reason":    reason,
+		})
+		return
+	}
+
+	neighbors := make([]map[string]any, 0, len(ns))
+	for _, n := range ns {
+		tr, getErr := s.DB.GetTrack(n.TrackID)
+		if getErr != nil || tr == nil {
+			continue
+		}
+		row := trackJSON(tr)
+		row["score"] = n.Score
+		neighbors = append(neighbors, row)
+	}
+	s.enrichTrackMaps(r, neighbors)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"seed_id":   seedID,
+		"neighbors": neighbors,
+	})
 }
 
 func (s *Server) handleCatalogYears(w http.ResponseWriter, r *http.Request, rest []string) {

@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-17
- * Last-modified: 2026-07-20
+ * Last-modified: 2026-07-27
  */
 
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { CatalogTrack } from "../api/types";
 import { TrackActions, formatDuration } from "./TrackActions";
@@ -19,11 +19,13 @@ export type TrackTableRow = CatalogTrack & {
 
 type Props = {
   tracks: TrackTableRow[];
+  className?: string;
   showArtist?: boolean;
   showAlbum?: boolean;
   showYear?: boolean;
   showCover?: boolean;
   rowClassName?: (track: TrackTableRow, index: number) => string | undefined;
+  rowStyle?: (track: TrackTableRow, index: number) => CSSProperties | undefined;
   renderTitleBadge?: (track: TrackTableRow) => ReactNode;
   renderTrailing?: (track: TrackTableRow, index: number) => ReactNode;
   /** When set, thumbs become buttons that post like/dislike/clear. */
@@ -64,11 +66,13 @@ function ThumbDownMini({ filled }: { filled?: boolean }) {
 
 export function TrackTable({
   tracks,
+  className,
   showArtist = true,
   showAlbum = true,
   showYear = true,
   showCover = false,
   rowClassName,
+  rowStyle,
   renderTitleBadge,
   renderTrailing,
   onFeedback,
@@ -78,8 +82,10 @@ export function TrackTable({
     return <p className="muted">No tracks.</p>;
   }
 
+  const tableClass = className ? `track-table ${className}` : "track-table";
+
   return (
-    <table className="track-table">
+    <table className={tableClass}>
       <thead>
         <tr>
           {showCover ? <th className="track-table-cover-col" aria-label="Cover" /> : null}
@@ -101,8 +107,9 @@ export function TrackTable({
           const disliked = t.feedback === "dislike";
           const plays = typeof t.play_count === "number" ? t.play_count : 0;
           const extraClass = rowClassName?.(t, idx);
+          const extraStyle = rowStyle?.(t, idx);
           return (
-            <tr key={`${id}-${idx}`} className={extraClass}>
+            <tr key={`${id}-${idx}`} className={extraClass} style={extraStyle}>
               {showCover ? (
                 <td className="track-table-cover-col">
                   {t.cover_url ? (

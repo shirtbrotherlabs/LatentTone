@@ -62,6 +62,7 @@ func TestOpenAPIYAMLSkeleton(t *testing.T) {
 		"/api/v1/me/radio-prefs",
 		"/api/v1/me/stream-prefs",
 		"/api/v1/me/stations",
+		"/api/v1/me/stats",
 		"/api/v1/config",
 		"/api/v1/catalog/search/suggest",
 		"/api/v1/catalog/duplicates",

@@ -162,6 +162,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/me/radio-prefs", s.handleMeRadioPrefs)
 	mux.HandleFunc("/api/v1/me/stream-prefs", s.handleMeStreamPrefs)
 	mux.HandleFunc("/api/v1/me/stations", s.handleMeStations)
+	mux.HandleFunc("/api/v1/me/stats", s.handleMeStats)
 	mux.HandleFunc("/api/v1/me/listening-sessions", s.handleMeListeningSessions)
 	mux.HandleFunc("/api/v1/admin/listening-sessions", s.handleAdminListeningSessions)
 	mux.HandleFunc("/api/v1/config", s.handlePublicConfig)

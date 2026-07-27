@@ -245,6 +245,15 @@ type ReadyEmbedding struct {
 	Vector  []float32
 }
 
+// CountReadyEmbeddings returns how many track_vectors rows are status=ready with a blob.
+func (d *DB) CountReadyEmbeddings() (int64, error) {
+	var n int64
+	err := d.SQL.QueryRow(`
+SELECT COUNT(*) FROM track_vectors
+WHERE status = ? AND embedding_blob IS NOT NULL`, VecReady).Scan(&n)
+	return n, err
+}
+
 // ListReadyEmbeddings loads all ready embeddings (flat index).
 func (d *DB) ListReadyEmbeddings() ([]ReadyEmbedding, error) {
 	rows, err := d.SQL.Query(`

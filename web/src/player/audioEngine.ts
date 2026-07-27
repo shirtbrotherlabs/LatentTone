@@ -90,7 +90,11 @@ export class AudioEngine {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return;
-      this.ctx = new Ctx();
+      // "playback" requests a large output buffer (tens of ms) instead of the
+      // interactive default (~128 frames). Music has no latency requirement, and
+      // the bigger buffer keeps the real-time render thread from underrunning —
+      // and crackling — when the machine is under heavy CPU load.
+      this.ctx = new Ctx({ latencyHint: "playback" });
       const source = this.ctx.createMediaElementSource(this.audio);
       this.gain = this.ctx.createGain();
       this.analyser = this.ctx.createAnalyser();

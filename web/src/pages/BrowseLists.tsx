@@ -3,12 +3,14 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-16
+ * Last-modified: 2026-07-21
  */
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
-import type { CatalogAlbum, CatalogArtist, CatalogTrack } from "../api/types";
+import type { CatalogAlbum, CatalogArtist, CatalogTrack, NeighborTrack } from "../api/types";
+import { NeighborMindMap } from "../components/NeighborMindMap";
 import { TrackTable } from "../components/TrackTable";
 import { useBrowseScrollRestore } from "../hooks/useBrowseScrollRestore";
 import { usePlayer } from "../player/PlayerContext";
@@ -363,18 +365,48 @@ export function YearDetail() {
 export function TrackDetailPage() {
   const { id } = useParams();
   const [track, setTrack] = useState<CatalogTrack | null>(null);
+  const [neighbors, setNeighbors] = useState<NeighborTrack[]>([]);
+  const [neighborsLoading, setNeighborsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { startRadio } = usePlayer();
   useEffect(() => {
     const n = Number(id);
     if (!n) return;
+    setTrack(null);
+    setNeighbors([]);
+    setError(null);
     void api
       .getTrack(n)
       .then(setTrack)
       .catch((e) => setError(e instanceof Error ? e.message : "failed"));
   }, [id]);
+  useEffect(() => {
+    const n = Number(id);
+    if (!n) return;
+    const ac = new AbortController();
+    setNeighborsLoading(true);
+    void api
+      .getTrackNeighbors(n, 12, ac.signal)
+      .then((res) => {
+        setNeighbors(res.neighbors ?? []);
+      })
+      .catch((e) => {
+        if (e instanceof DOMException && e.name === "AbortError") return;
+        setNeighbors([]);
+      })
+      .finally(() => {
+        if (!ac.signal.aborted) setNeighborsLoading(false);
+      });
+    return () => {
+      ac.abort();
+    };
+  }, [id]);
   if (error) return <p className="error">{error}</p>;
   if (!track) return <p className="muted">Loading…</p>;
+
+  const emptyNeighbors =
+    !neighborsLoading && neighbors.length === 0;
+
   return (
     <div>
       <div className="detail-hero">
@@ -405,6 +437,34 @@ export function TrackDetailPage() {
         showAlbum={false}
         showYear={false}
       />
+
+      <section className="neighbors-section" aria-labelledby="neighbors-heading">
+        <h3 id="neighbors-heading" className="neighbors-heading">
+          Acoustic neighbors
+        </h3>
+        {neighborsLoading ? (
+          <p className="muted">Loading neighbors…</p>
+        ) : emptyNeighbors ? (
+          <p className="muted">Acoustic identity not ready for this track.</p>
+        ) : (
+          <>
+            <NeighborMindMap seed={track} neighbors={neighbors} />
+            <TrackTable
+              tracks={neighbors}
+              showCover
+              renderTrailing={(t) => {
+                const score = (t as NeighborTrack).score;
+                if (typeof score !== "number") return null;
+                return (
+                  <span className="neighbor-score" title="Cosine similarity">
+                    {Math.round(Math.max(0, Math.min(1, score)) * 100)}%
+                  </span>
+                );
+              }}
+            />
+          </>
+        )}
+      </section>
     </div>
   );
 }

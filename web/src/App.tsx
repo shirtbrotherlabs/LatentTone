@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-17
+ * Last-modified: 2026-07-21
  */
 
 import { useEffect, useState, type ReactNode } from "react";
@@ -28,6 +29,7 @@ import {
 } from "./pages/BrowseLists";
 import { PlaylistDetailPage, PlaylistsPage } from "./pages/PlaylistsPage";
 import { AboutPage } from "./pages/AboutPage";
+import { UsageStatsPage } from "./pages/UsageStatsPage";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -104,6 +106,7 @@ export default function App() {
         <Route path="playlists" element={<PlaylistsPage />} />
         <Route path="playlists/:id" element={<PlaylistDetailPage />} />
         <Route path="about" element={<AboutPage />} />
+        <Route path="about/stats" element={<UsageStatsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

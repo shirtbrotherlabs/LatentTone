@@ -880,6 +880,68 @@ paths:
                         count:
                           type: integer
 
+  /api/v1/catalog/tracks/{id}/neighbors:
+    get:
+      tags: [catalog]
+      summary: Nearest acoustic neighbors for a track
+      description: |
+        Top-k cosine neighbors in embedding space (Lance ANN when configured,
+        otherwise a flat catalog scan). `k` is clamped to 4–24 (default 12).
+        When the seed has no ready embedding, returns an empty list and `reason`.
+      operationId: catalogTrackNeighbors
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: k
+          in: query
+          schema:
+            type: integer
+            default: 12
+            minimum: 4
+            maximum: 24
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [seed_id, neighbors]
+                properties:
+                  seed_id:
+                    type: integer
+                    format: int64
+                  reason:
+                    type: string
+                    description: Present when neighbors could not be computed (e.g. embedding not ready)
+                  neighbors:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, title, score]
+                      properties:
+                        id:
+                          type: integer
+                          format: int64
+                        title:
+                          type: string
+                        artist:
+                          type: string
+                        album:
+                          type: string
+                        score:
+                          type: number
+                          format: double
+                          description: Cosine similarity to the seed
+                        cover_url:
+                          type: string
+        '404':
+          description: Track not found
+
   /api/v1/me/stations:
     get:
       tags: [sessions]
@@ -911,6 +973,29 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/StationList'
+        '401':
+          $ref: '#/components/responses/Error'
+
+  /api/v1/me/stats:
+    get:
+      tags: [me]
+      summary: Usage / listening statistics
+      description: |
+        Authenticated aggregates from `playback_events`. Response includes both
+        personal (`me`) and library-wide (`library`) slices: play totals, distinct
+        tracks, estimated listen time (`listened_ms` when set, else track duration),
+        top tracks/artists/albums, plays by hour and weekday, and recent unique tracks.
+      operationId: getMyUsageStats
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageStats'
         '401':
           $ref: '#/components/responses/Error'
 
@@ -1534,6 +1619,76 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Station'
+
+    UsageStats:
+      type: object
+      required: [me, library]
+      properties:
+        me:
+          $ref: '#/components/schemas/UsageStatsScope'
+        library:
+          $ref: '#/components/schemas/UsageStatsScope'
+
+    UsageStatsScope:
+      type: object
+      required: [plays, tracks, listen_ms_estimated]
+      properties:
+        plays:
+          type: integer
+          format: int64
+        tracks:
+          type: integer
+          format: int64
+          description: Distinct tracks with at least one play event
+        listen_ms_estimated:
+          type: integer
+          format: int64
+          description: Sum of listened_ms when present, else track duration_ms per event
+        skipped:
+          type: integer
+          format: int64
+        skip_rate:
+          type: number
+          format: double
+        top_tracks:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        top_artists:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        top_albums:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        by_hour:
+          type: array
+          items:
+            type: object
+            properties:
+              hour:
+                type: integer
+              plays:
+                type: integer
+        by_weekday:
+          type: array
+          items:
+            type: object
+            properties:
+              weekday:
+                type: integer
+                description: 0=Sunday … 6=Saturday
+              plays:
+                type: integer
+        recent_tracks:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
 
     Station:
       type: object

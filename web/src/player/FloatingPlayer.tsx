@@ -166,12 +166,14 @@ function fallbackStreamCodec(format?: string | null): string | undefined {
   return f;
 }
 
-function Spectrum({ active }: { active: boolean }) {
+function Spectrum({ active, playing }: { active: boolean; playing: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const { getAnalyser } = usePlayer();
 
   useEffect(() => {
-    if (!active) return;
+    // Only run the render loop while audio is actually playing. Idle rAF while
+    // paused/minimized wastes main-thread cycles that can starve the audio thread.
+    if (!active || !playing) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx2d = canvas.getContext("2d");
@@ -221,7 +223,7 @@ function Spectrum({ active }: { active: boolean }) {
     };
     raf = window.requestAnimationFrame(draw);
     return () => window.cancelAnimationFrame(raf);
-  }, [active, getAnalyser]);
+  }, [active, playing, getAnalyser]);
 
   if (!active) return null;
   return <canvas ref={canvasRef} className="fp-spectrum" aria-hidden />;
@@ -442,7 +444,7 @@ export function FloatingPlayer() {
         </div>
         <div className="fp-controls">
           <div className="fp-spectrum-wrap">
-            <Spectrum active={active} />
+            <Spectrum active={active} playing={!paused} />
             <StreamBadge codec={streamCodec} bitrateKbps={streamBitrate} />
           </div>
           <button

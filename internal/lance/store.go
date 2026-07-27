@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-15
+// Last-Modified: 2026-07-21
 
 // Package lance wraps the on-disk LanceDB helper (Python subprocess) for ANN upsert/search.
 package lance
@@ -17,6 +18,12 @@ import (
 
 	"github.com/shirtbrotherlabs/LatentTone/internal/execprio"
 )
+
+// maxConcurrentSearches limits cold-start Python Lance helpers so mind-map
+// browsing + embed cannot pile up and wedge the serve process.
+const maxConcurrentSearches = 2
+
+var searchSem = make(chan struct{}, maxConcurrentSearches)
 
 // Store is a thin client around scripts/lance_helper.py.
 type Store struct {
@@ -84,6 +91,12 @@ func (s *Store) Search(ctx context.Context, vec []float32, k int, excludeTrackID
 	}
 	if k <= 0 {
 		k = 10
+	}
+	select {
+	case searchSem <- struct{}{}:
+		defer func() { <-searchSem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	body, err := json.Marshal(map[string]any{
 		"vector":           float32To64(vec),

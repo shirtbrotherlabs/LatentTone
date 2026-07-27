@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-16
+ * Last-modified: 2026-07-21
  */
 
 export type User = {
@@ -72,6 +73,18 @@ export type CatalogTrack = {
   is_duplicate?: boolean;
   preferred_track_id?: number;
   duplicate_reason?: string;
+};
+
+/** Neighbor row from GET /api/v1/catalog/tracks/{id}/neighbors. */
+export type NeighborTrack = CatalogTrack & {
+  score: number;
+};
+
+export type TrackNeighborsResponse = {
+  seed_id: number;
+  neighbors: NeighborTrack[];
+  /** Present when acoustic identity is missing / not ready. */
+  reason?: string;
 };
 
 export type CatalogAlbum = {
@@ -284,4 +297,36 @@ export type ListeningSessionsResponse = {
   idle_ttl_seconds: number;
   max_per_user: number;
   max_concurrent: number;
+};
+
+/** Ranked artist/album row from GET /api/v1/me/stats. */
+export type UsageStatsNamed = {
+  id: number;
+  name: string;
+  artist?: string;
+  cover_url?: string;
+  plays: number;
+};
+
+export type UsageStatsHourBucket = { hour: number; plays: number };
+export type UsageStatsWeekdayBucket = { weekday: number; plays: number };
+
+export type UsageStatsScope = {
+  plays: number;
+  tracks: number;
+  listen_ms_estimated: number;
+  skipped?: number;
+  skip_rate?: number;
+  top_tracks: (CatalogTrack & { plays?: number })[];
+  top_artists: UsageStatsNamed[];
+  top_albums: UsageStatsNamed[];
+  by_hour: UsageStatsHourBucket[];
+  by_weekday: UsageStatsWeekdayBucket[];
+  recent_tracks: (CatalogTrack & { plays?: number })[];
+};
+
+/** Personal + library aggregates from GET /api/v1/me/stats. */
+export type UsageStats = {
+  me: UsageStatsScope;
+  library: UsageStatsScope;
 };

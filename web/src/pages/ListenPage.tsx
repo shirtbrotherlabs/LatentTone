@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-17
+ * Last-modified: 2026-07-27
  */
 
 import { useState } from "react";
@@ -10,6 +11,14 @@ import { Link } from "react-router-dom";
 import type { CatalogTrack, QueueTrack } from "../api/types";
 import { TrackTable, type TrackTableRow } from "../components/TrackTable";
 import { usePlayer } from "../player/PlayerContext";
+
+type TimelineZone = "past" | "now" | "next";
+
+type TimelineRow = TrackTableRow & {
+  zone: TimelineZone;
+  /** 0 = darkest, 1 = lightest within the zone's gradient. */
+  fade: number;
+};
 
 function asTableRow(track: CatalogTrack | QueueTrack): TrackTableRow {
   const q = track as QueueTrack;
@@ -19,6 +28,51 @@ function asTableRow(track: CatalogTrack | QueueTrack): TrackTableRow {
     feedback: q.feedback ?? track.feedback,
     play_count: q.play_count ?? track.play_count,
   };
+}
+
+/** Map index within a zone to a 0..1 fade (0 darkest → 1 lightest). */
+function fadeAt(index: number, count: number, lightestFirst: boolean): number {
+  if (count <= 1) return 1;
+  const t = index / (count - 1);
+  return lightestFirst ? 1 - t : t;
+}
+
+function buildTimelineRows(
+  historyTracks: QueueTrack[],
+  queueTracks: QueueTrack[],
+  currentAsTrack: QueueTrack | null,
+): TimelineRow[] {
+  const pastCount = historyTracks.length;
+  const nextCount = queueTracks.length;
+  const rows: TimelineRow[] = [];
+
+  // History is oldest → newest; lightest = most recently played (end of list).
+  historyTracks.forEach((t, i) => {
+    rows.push({
+      ...asTableRow(t),
+      zone: "past",
+      fade: fadeAt(i, pastCount, false),
+    });
+  });
+
+  if (currentAsTrack) {
+    rows.push({
+      ...asTableRow(currentAsTrack),
+      zone: "now",
+      fade: 1,
+    });
+  }
+
+  // Queue is next-up first; lightest = next track (start of list).
+  queueTracks.forEach((t, i) => {
+    rows.push({
+      ...asTableRow(t),
+      zone: "next",
+      fade: fadeAt(i, nextCount, true),
+    });
+  });
+
+  return rows;
 }
 
 export function ListenPage() {
@@ -54,6 +108,8 @@ export function ListenPage() {
           play_count: status?.now_playing?.play_count,
         }
       : null;
+
+  const timelineRows = buildTimelineRows(historyTracks, queueTracks, currentAsTrack);
 
   const onFeedback = (id: number, signal: "like" | "dislike" | "clear") => {
     setLocalError(null);
@@ -114,53 +170,48 @@ export function ListenPage() {
           </div>
 
           <div className="session-timeline">
-            {historyTracks.length > 0 ? (
-              <>
-                <h2 className="queue-heading">Recently played</h2>
-                <TrackTable
-                  tracks={historyTracks.map(asTableRow)}
-                  rowClassName={() => "track-table-row-past"}
-                  onFeedback={onFeedback}
-                />
-              </>
-            ) : null}
-
-            {currentAsTrack ? (
-              <>
-                <h2 className="queue-heading">Now</h2>
-                <TrackTable
-                  tracks={[asTableRow(currentAsTrack)]}
-                  rowClassName={() => "track-table-row-now"}
-                  renderTitleBadge={() => <span className="queue-badge">Playing</span>}
-                  onFeedback={onFeedback}
-                />
-              </>
-            ) : null}
-
-            <h2 className="queue-heading">Up next</h2>
-            {queueTracks.length === 0 ? (
+            {timelineRows.length === 0 ? (
               <p className="muted">No upcoming tracks yet — affinity will fill the queue.</p>
             ) : (
               <TrackTable
-                tracks={queueTracks.map(asTableRow)}
-                rowClassName={() => "track-table-row-next"}
+                className="session-timeline-table"
+                tracks={timelineRows}
+                rowClassName={(t) => {
+                  const zone = (t as TimelineRow).zone;
+                  if (zone === "past") return "track-table-row-past";
+                  if (zone === "now") return "track-table-row-now";
+                  return "track-table-row-next";
+                }}
+                rowStyle={(t) => {
+                  const row = t as TimelineRow;
+                  if (row.zone === "now") return undefined;
+                  return { ["--timeline-fade" as string]: String(row.fade) };
+                }}
+                renderTitleBadge={(t) =>
+                  (t as TimelineRow).zone === "now" ? (
+                    <span className="queue-badge">Playing</span>
+                  ) : null
+                }
                 onFeedback={onFeedback}
-                renderTrailing={(t) => (
-                  <button
-                    type="button"
-                    className="queue-remove-btn"
-                    aria-label={`Remove ${t.title} from up next`}
-                    title="Remove from up next"
-                    onClick={() => {
-                      setLocalError(null);
-                      void removeFromQueue(t.id).catch((err) => {
-                        setLocalError(err instanceof Error ? err.message : "failed");
-                      });
-                    }}
-                  >
-                    ×
-                  </button>
-                )}
+                renderTrailing={(t) => {
+                  if ((t as TimelineRow).zone !== "next") return null;
+                  return (
+                    <button
+                      type="button"
+                      className="queue-remove-btn"
+                      aria-label={`Remove ${t.title} from up next`}
+                      title="Remove from up next"
+                      onClick={() => {
+                        setLocalError(null);
+                        void removeFromQueue(t.id).catch((err) => {
+                          setLocalError(err instanceof Error ? err.message : "failed");
+                        });
+                      }}
+                    >
+                      ×
+                    </button>
+                  );
+                }}
               />
             )}
           </div>

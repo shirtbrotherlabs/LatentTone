@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-15
+// Last-Modified: 2026-07-21
 
 package affinity
 
@@ -77,6 +78,10 @@ func NeighborsWithStore(ctx context.Context, catalog *db.DB, store *lance.Store,
 	return NeighborsByVector(ctx, catalog, store, seed.Embedding, trackID, k)
 }
 
+// MaxFlatScanEmbeddings caps in-process cosine fallback. Above this, a failed
+// Lance search must not load the whole library into RAM (OOM / watchdog risk).
+const MaxFlatScanEmbeddings = 5000
+
 // NeighborsByVector returns top-k cosine neighbors for an arbitrary query vector.
 // Used for Radio query jittering (V_query = V_seed + α·ε) without mutating LanceDB.
 func NeighborsByVector(ctx context.Context, catalog *db.DB, store *lance.Store, query []float32, excludeTrackID int64, k int) ([]Neighbor, error) {
@@ -87,7 +92,8 @@ func NeighborsByVector(ctx context.Context, catalog *db.DB, store *lance.Store, 
 		return nil, fmt.Errorf("empty query vector")
 	}
 
-	if store != nil && store.Enabled() {
+	lanceTried := store != nil && store.Enabled()
+	if lanceTried {
 		hits, err := store.Search(ctx, query, k, excludeTrackID)
 		if err == nil && len(hits) > 0 {
 			out := make([]Neighbor, 0, len(hits))
@@ -96,7 +102,13 @@ func NeighborsByVector(ctx context.Context, catalog *db.DB, store *lance.Store, 
 			}
 			return out, nil
 		}
-		// fall through to the flat catalog scan on empty / error
+		if n, cerr := catalog.CountReadyEmbeddings(); cerr == nil && n > MaxFlatScanEmbeddings {
+			if err != nil {
+				return nil, fmt.Errorf("lancedb search: %w", err)
+			}
+			return nil, fmt.Errorf("lancedb search returned no hits")
+		}
+		// fall through to the flat catalog scan on empty / error when library is small
 	}
 
 	all, err := catalog.ListReadyEmbeddings()

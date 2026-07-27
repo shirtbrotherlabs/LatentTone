@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-15
+ * Last-modified: 2026-07-21
  */
+
+import { Link } from "react-router-dom";
 
 const DEPS = [
   { name: "React", note: "Product SPA UI" },
@@ -28,6 +31,11 @@ export function AboutPage() {
       </p>
 
       <div className="settings-grid">
+        <Link to="/about/stats" className="tile">
+          <h3>Usage stats</h3>
+          <p>Your listening totals, top tracks, and library-wide play aggregates.</p>
+        </Link>
+
         <div className="tile">
           <h3>Attribution</h3>
           <p>

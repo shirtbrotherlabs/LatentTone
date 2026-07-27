@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-16
+ * Last-modified: 2026-07-21
  */
 
 import type {
@@ -11,6 +12,7 @@ import type {
   CatalogGenre,
   CatalogSummary,
   CatalogTrack,
+  TrackNeighborsResponse,
   CreateSessionSeed,
   DuplicateGroup,
   EmbedStatus,
@@ -28,6 +30,7 @@ import type {
   StreamPrefsPatch,
   User,
   ListeningSessionsResponse,
+  UsageStats,
 } from "./types";
 
 export class ApiError extends Error {
@@ -121,6 +124,9 @@ export const api = {
   },
   listStations(limit = 12) {
     return request<{ stations: Station[] }>(`/api/v1/me/stations?limit=${limit}`);
+  },
+  getUsageStats() {
+    return request<UsageStats>("/api/v1/me/stats");
   },
   listMyListeningSessions(limit = 100) {
     return request<ListeningSessionsResponse>(
@@ -264,6 +270,13 @@ export const api = {
   },
   getTrack(id: number) {
     return request<CatalogTrack>(`/api/v1/catalog/tracks/${id}`);
+  },
+  getTrackNeighbors(id: number, k = 12, signal?: AbortSignal) {
+    const params = new URLSearchParams({ k: String(k) });
+    return request<TrackNeighborsResponse>(
+      `/api/v1/catalog/tracks/${id}/neighbors?${params}`,
+      signal ? { signal } : {},
+    );
   },
   listYears() {
     return request<{ years: { year: number; count: number }[] }>("/api/v1/catalog/years");
