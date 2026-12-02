@@ -47,6 +47,7 @@ func TestOpenAPIYAMLSkeleton(t *testing.T) {
 		"/api/v1/auth/password",
 		"/api/v1/sessions",
 		"/api/v1/sessions/{id}",
+		"/api/v1/sessions/{id}/seeds",
 		"/api/v1/sessions/{id}/feedback",
 		"/api/v1/sessions/{id}/hls/index.m3u8",
 		"/api/v1/sessions/{id}/hls/{segment}",

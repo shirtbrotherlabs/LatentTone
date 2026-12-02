@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-15
+// Last-Modified: 2026-07-28
 
 package db
 
@@ -259,17 +260,32 @@ WHERE id = ?`,
 
 // ListeningSession is a persisted station session.
 type ListeningSession struct {
-	ID            string
-	UserID        int64
-	SeedTrackID   sql.NullInt64
-	Status        string
-	Kind          string
-	NowPlayingID  sql.NullInt64
-	QueueJSON     sql.NullString
-	LastFeedback  sql.NullString
-	ErrorMessage  sql.NullString
-	CreatedAt     string
-	UpdatedAt     string
+	ID           string
+	UserID       int64
+	SeedTrackID  sql.NullInt64
+	SeedTrackIDs []int64 // multi-seed list; empty means fall back to SeedTrackID
+	Status       string
+	Kind         string
+	NowPlayingID sql.NullInt64
+	QueueJSON    sql.NullString
+	LastFeedback sql.NullString
+	ErrorMessage sql.NullString
+	CreatedAt    string
+	UpdatedAt    string
+}
+
+// EffectiveSeedTrackIDs returns the multi-seed list, or [SeedTrackID] when unset.
+func (s *ListeningSession) EffectiveSeedTrackIDs() []int64 {
+	if s == nil {
+		return nil
+	}
+	if len(s.SeedTrackIDs) > 0 {
+		return append([]int64(nil), s.SeedTrackIDs...)
+	}
+	if s.SeedTrackID.Valid && s.SeedTrackID.Int64 > 0 {
+		return []int64{s.SeedTrackID.Int64}
+	}
+	return nil
 }
 
 // CreateListeningSession inserts a new listening session row (kind=radio).
@@ -283,10 +299,14 @@ func (d *DB) CreateListeningSessionKind(id string, userID, seedTrackID int64, ki
 		kind = SessionKindRadio
 	}
 	now := Now()
-	_, err := d.SQL.Exec(`
-INSERT INTO listening_sessions (id, user_id, seed_track_id, status, kind, now_playing_id, queue_json, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, '[]', ?, ?)`,
-		id, userID, seedTrackID, SessionStatusCreated, kind, seedTrackID, now, now,
+	seedsJSON, err := json.Marshal([]int64{seedTrackID})
+	if err != nil {
+		return nil, err
+	}
+	_, err = d.SQL.Exec(`
+INSERT INTO listening_sessions (id, user_id, seed_track_id, seed_track_ids, status, kind, now_playing_id, queue_json, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`,
+		id, userID, seedTrackID, string(seedsJSON), SessionStatusCreated, kind, seedTrackID, now, now,
 	)
 	if err != nil {
 		return nil, err
@@ -294,27 +314,55 @@ VALUES (?, ?, ?, ?, ?, ?, '[]', ?, ?)`,
 	return d.GetListeningSession(id)
 }
 
+func scanListeningSession(scanner interface {
+	Scan(dest ...any) error
+}) (*ListeningSession, error) {
+	var s ListeningSession
+	var seedsNS sql.NullString
+	err := scanner.Scan(
+		&s.ID, &s.UserID, &s.SeedTrackID, &seedsNS, &s.Status, &s.Kind, &s.NowPlayingID,
+		&s.QueueJSON, &s.LastFeedback, &s.ErrorMessage, &s.CreatedAt, &s.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	s.SeedTrackIDs, _ = ParseSeedTrackIDsJSON(nullStringValue(seedsNS))
+	if len(s.SeedTrackIDs) == 0 && s.SeedTrackID.Valid && s.SeedTrackID.Int64 > 0 {
+		s.SeedTrackIDs = []int64{s.SeedTrackID.Int64}
+	}
+	return &s, nil
+}
+
+func nullStringValue(ns sql.NullString) string {
+	if ns.Valid {
+		return ns.String
+	}
+	return ""
+}
+
 // GetListeningSession loads a session by id.
 func (d *DB) GetListeningSession(id string) (*ListeningSession, error) {
 	row := d.SQL.QueryRow(`
-SELECT id, user_id, seed_track_id, status, COALESCE(kind, 'radio'), now_playing_id, queue_json, last_feedback, error_message, created_at, updated_at
+SELECT id, user_id, seed_track_id, seed_track_ids, status, COALESCE(kind, 'radio'), now_playing_id, queue_json, last_feedback, error_message, created_at, updated_at
 FROM listening_sessions WHERE id = ?`, id)
-	var s ListeningSession
-	err := row.Scan(
-		&s.ID, &s.UserID, &s.SeedTrackID, &s.Status, &s.Kind, &s.NowPlayingID,
-		&s.QueueJSON, &s.LastFeedback, &s.ErrorMessage, &s.CreatedAt, &s.UpdatedAt,
-	)
+	s, err := scanListeningSession(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &s, nil
+	return s, nil
 }
 
-// UpdateListeningSessionState persists status, now-playing, queue, and optional feedback ack.
+// UpdateListeningSessionState persists status, now-playing, queue, seeds, and optional feedback ack.
 func (d *DB) UpdateListeningSessionState(id, status string, nowPlayingID int64, queue []int64, lastFeedbackJSON string, errMsg string) error {
+	return d.UpdateListeningSessionStateSeeds(id, status, nowPlayingID, queue, nil, lastFeedbackJSON, errMsg)
+}
+
+// UpdateListeningSessionStateSeeds is UpdateListeningSessionState with an optional seed id list.
+// When seedTrackIDs is nil, seed_track_ids / seed_track_id columns are left unchanged.
+func (d *DB) UpdateListeningSessionStateSeeds(id, status string, nowPlayingID int64, queue []int64, seedTrackIDs []int64, lastFeedbackJSON string, errMsg string) error {
 	qj, err := json.Marshal(queue)
 	if err != nil {
 		return err
@@ -331,11 +379,28 @@ func (d *DB) UpdateListeningSessionState(id, status string, nowPlayingID int64, 
 	if nowPlayingID > 0 {
 		np = sql.NullInt64{Int64: nowPlayingID, Valid: true}
 	}
-	_, err = d.SQL.Exec(`
+	if seedTrackIDs == nil {
+		_, err = d.SQL.Exec(`
 UPDATE listening_sessions SET status = ?, now_playing_id = ?, queue_json = ?, last_feedback = COALESCE(?, last_feedback),
   error_message = ?, updated_at = ?
 WHERE id = ?`,
-		status, np, string(qj), fb, errNS, Now(), id,
+			status, np, string(qj), fb, errNS, Now(), id,
+		)
+		return err
+	}
+	seedsJSON, err := json.Marshal(seedTrackIDs)
+	if err != nil {
+		return err
+	}
+	var primary sql.NullInt64
+	if len(seedTrackIDs) > 0 && seedTrackIDs[0] > 0 {
+		primary = sql.NullInt64{Int64: seedTrackIDs[0], Valid: true}
+	}
+	_, err = d.SQL.Exec(`
+UPDATE listening_sessions SET status = ?, now_playing_id = ?, queue_json = ?, seed_track_id = ?, seed_track_ids = ?,
+  last_feedback = COALESCE(?, last_feedback), error_message = ?, updated_at = ?
+WHERE id = ?`,
+		status, np, string(qj), primary, string(seedsJSON), fb, errNS, Now(), id,
 	)
 	return err
 }
@@ -488,7 +553,7 @@ func (d *DB) ListRecentListeningSessions(userID int64, limit int) ([]ListeningSe
 		limit = 50
 	}
 	rows, err := d.SQL.Query(`
-SELECT id, user_id, seed_track_id, status, COALESCE(kind, 'radio'), now_playing_id, queue_json, last_feedback, error_message, created_at, updated_at
+SELECT id, user_id, seed_track_id, seed_track_ids, status, COALESCE(kind, 'radio'), now_playing_id, queue_json, last_feedback, error_message, created_at, updated_at
 FROM listening_sessions
 WHERE user_id = ? AND COALESCE(kind, 'radio') = ?
 ORDER BY
@@ -504,14 +569,11 @@ LIMIT ?`,
 	defer rows.Close()
 	var out []ListeningSession
 	for rows.Next() {
-		var s ListeningSession
-		if err := rows.Scan(
-			&s.ID, &s.UserID, &s.SeedTrackID, &s.Status, &s.Kind, &s.NowPlayingID,
-			&s.QueueJSON, &s.LastFeedback, &s.ErrorMessage, &s.CreatedAt, &s.UpdatedAt,
-		); err != nil {
+		s, err := scanListeningSession(rows)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, s)
+		out = append(out, *s)
 	}
 	return out, rows.Err()
 }
@@ -545,6 +607,19 @@ func ParseQueueJSON(s string) ([]int64, error) {
 	var ids []int64
 	if err := json.Unmarshal([]byte(s), &ids); err != nil {
 		return nil, fmt.Errorf("queue_json: %w", err)
+	}
+	return ids, nil
+}
+
+// ParseSeedTrackIDsJSON decodes seed_track_ids JSON into track ids.
+func ParseSeedTrackIDsJSON(s string) ([]int64, error) {
+	s = strings.TrimSpace(s)
+	if s == "" || s == "null" {
+		return nil, nil
+	}
+	var ids []int64
+	if err := json.Unmarshal([]byte(s), &ids); err != nil {
+		return nil, fmt.Errorf("seed_track_ids: %w", err)
 	}
 	return ids, nil
 }

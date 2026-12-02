@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-16
- * Last-modified: 2026-07-21
+ * Last-modified: 2026-07-28
  */
 
 export type User = {
@@ -33,6 +33,8 @@ export type SessionStatus = {
   /** radio = affinity station; album = finite album playthrough */
   kind?: string;
   seed_track_id: number;
+  /** Ordered unique seed track ids (multi-seed radio); primary is first. */
+  seed_track_ids?: number[];
   now_playing?: TrackRef | null;
   /** Recently played/skipped (oldest → newest), capped server-side. */
   history?: TrackRef[];

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-15
-// Last-Modified: 2026-07-21
+// Last-Modified: 2026-07-28
 
 package affinity
 
@@ -15,6 +15,43 @@ import (
 	"github.com/shirtbrotherlabs/LatentTone/internal/db"
 	"github.com/shirtbrotherlabs/LatentTone/internal/lance"
 )
+
+// Centroid returns the L2-normalized arithmetic mean of equal-length vectors.
+// Empty input or mismatched dimensions return an error.
+func Centroid(vectors [][]float32) ([]float32, error) {
+	if len(vectors) == 0 {
+		return nil, fmt.Errorf("no vectors")
+	}
+	dim := len(vectors[0])
+	if dim == 0 {
+		return nil, fmt.Errorf("empty vector")
+	}
+	sum := make([]float64, dim)
+	n := 0
+	for _, v := range vectors {
+		if len(v) != dim {
+			return nil, fmt.Errorf("vector dimension mismatch")
+		}
+		for i := 0; i < dim; i++ {
+			sum[i] += float64(v[i])
+		}
+		n++
+	}
+	out := make([]float32, dim)
+	var norm float64
+	for i := 0; i < dim; i++ {
+		out[i] = float32(sum[i] / float64(n))
+		norm += float64(out[i]) * float64(out[i])
+	}
+	if norm <= 0 {
+		return nil, fmt.Errorf("zero centroid")
+	}
+	inv := float32(1 / math.Sqrt(norm))
+	for i := range out {
+		out[i] *= inv
+	}
+	return out, nil
+}
 
 // Neighbor is a similar track with cosine score.
 type Neighbor struct {

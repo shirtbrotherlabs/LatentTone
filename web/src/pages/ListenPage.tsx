@@ -92,6 +92,12 @@ export function ListenPage() {
   const trackId = nowTrack?.id ?? status?.now_playing?.track_id;
   const artistId = nowTrack?.artist_id;
   const albumId = nowTrack?.album_id;
+  const seedIds = status?.seed_track_ids?.length
+    ? status.seed_track_ids
+    : status?.seed_track_id
+      ? [status.seed_track_id]
+      : [];
+  const isRadio = (status?.kind ?? "radio") !== "album";
   const currentAsTrack: QueueTrack | null = nowTrack
     ? {
         ...nowTrack,
@@ -166,6 +172,12 @@ export function ListenPage() {
                   </>
                 ) : null}
               </p>
+              {isRadio && seedIds.length > 0 ? (
+                <p className="np-seeds muted">
+                  Seeds: {seedIds.length}
+                  {seedIds.length > 1 ? " (centroid blend)" : ""}
+                </p>
+              ) : null}
             </div>
           </div>
 

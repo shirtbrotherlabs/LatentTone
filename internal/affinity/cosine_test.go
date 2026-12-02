@@ -15,6 +15,30 @@ import (
 	"github.com/shirtbrotherlabs/LatentTone/internal/dbtest"
 )
 
+func TestCentroidEqualUnitVectors(t *testing.T) {
+	a := []float32{1, 0, 0}
+	c, err := Centroid([][]float32{a, a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(float64(c[0])-1) > 1e-5 || math.Abs(float64(c[1])) > 1e-5 {
+		t.Fatalf("got %#v", c)
+	}
+}
+
+func TestCentroidOrthogonalPair(t *testing.T) {
+	a := []float32{1, 0}
+	b := []float32{0, 1}
+	c, err := Centroid([][]float32{a, b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := float32(math.Sqrt(0.5))
+	if math.Abs(float64(c[0]-want)) > 1e-5 || math.Abs(float64(c[1]-want)) > 1e-5 {
+		t.Fatalf("got %#v want [%v %v]", c, want, want)
+	}
+}
+
 func TestCosineOrthonormal(t *testing.T) {
 	a := []float32{1, 0, 0}
 	b := []float32{0, 1, 0}

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-16
+ * Last-modified: 2026-07-28
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -20,7 +21,18 @@ export function TrackActions({ track }: Props) {
   const [msg, setMsg] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
-  const { playNext, startRadio } = usePlayer();
+  const { playNext, startRadio, addSeedTrack, status } = usePlayer();
+
+  const radioActive =
+    !!status && status.status !== "stopped" && (status.kind ?? "radio") !== "album";
+  const seedIds = status?.seed_track_ids?.length
+    ? status.seed_track_ids
+    : status?.seed_track_id
+      ? [status.seed_track_id]
+      : [];
+  const alreadySeed = seedIds.includes(track.id);
+  const atSeedCap = seedIds.length >= 8;
+  const showAddSeed = radioActive && !alreadySeed && !atSeedCap;
 
   useEffect(() => {
     if (!open) return;
@@ -81,6 +93,15 @@ export function TrackActions({ track }: Props) {
           >
             Create radio station from track
           </button>
+          {showAddSeed ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => void run(() => addSeedTrack(track.id), "Seed added to station")}
+            >
+              Add seed track to current station
+            </button>
+          ) : null}
         </div>
       ) : null}
       {msg ? <div className="muted" style={{ fontSize: "0.75rem" }}>{msg}</div> : null}

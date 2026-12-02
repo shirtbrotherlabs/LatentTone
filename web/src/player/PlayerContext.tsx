@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-16
+ * Last-modified: 2026-07-28
  */
 
 import {
@@ -87,6 +88,8 @@ type PlayerState = {
   playNext: (trackId: number) => Promise<void>;
   /** Drop a track from the Up next queue (does not stop the station). */
   removeFromQueue: (trackId: number) => Promise<void>;
+  /** Append a seed track to the active radio station (multi-seed centroid refill). */
+  addSeedTrack: (trackId: number) => Promise<void>;
   refreshMeta: (trackId: number) => Promise<CatalogTrack | null>;
   setVolume: (v: number) => void;
   toggleMute: () => void;
@@ -872,6 +875,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [status?.id, status?.status],
   );
 
+  const addSeedTrack = useCallback(
+    async (trackId: number) => {
+      const id = sessionIdRef.current || status?.id;
+      if (!id || status?.status === "stopped") {
+        throw new Error("no active radio station");
+      }
+      if (status?.kind === "album") {
+        throw new Error("cannot add seeds to an album playthrough");
+      }
+      setError(null);
+      const s = await api.addSessionSeed(id, trackId);
+      setStatus(s);
+    },
+    [status?.id, status?.status, status?.kind],
+  );
+
   const nextTrack = queueTracks[0] ?? null;
   const canGoBack = !!(status?.can_go_back || clientHistoryRef.current.length > 0);
 
@@ -986,6 +1005,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       goBack,
       playNext,
       removeFromQueue,
+      addSeedTrack,
       refreshMeta,
       setVolume,
       toggleMute,
@@ -1017,6 +1037,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       goBack,
       playNext,
       removeFromQueue,
+      addSeedTrack,
       refreshMeta,
       setVolume,
       toggleMute,

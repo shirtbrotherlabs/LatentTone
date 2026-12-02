@@ -292,6 +292,51 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
 
+  /api/v1/sessions/{id}/seeds:
+    post:
+      tags: [sessions]
+      summary: Add a seed track to the current radio station
+      description: |
+        Appends `track_id` to the session's seed set (max 8). Radio sessions only.
+        The track must have a ready embedding. With 2+ seeds, subsequent ANN refills
+        query the re-normalized centroid of seed embeddings.
+      operationId: addSessionSeed
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/SessionID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [track_id]
+              properties:
+                track_id:
+                  type: integer
+                  format: int64
+            example:
+              track_id: 42
+      responses:
+        '200':
+          description: Updated session status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionStatus'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+
   /api/v1/sessions/{id}/feedback:
     post:
       tags: [feedback]
@@ -1771,6 +1816,12 @@ components:
         seed_track_id:
           type: integer
           format: int64
+        seed_track_ids:
+          type: array
+          description: Ordered unique seed track ids for multi-seed radio (primary is first)
+          items:
+            type: integer
+            format: int64
         now_playing:
           $ref: '#/components/schemas/TrackRef'
         history:

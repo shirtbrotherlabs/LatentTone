@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-15
+// Last-Modified: 2026-07-28
 
 package web
 
@@ -208,6 +209,13 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if parts[1] == "seeds" && r.Method == http.MethodPost {
+		auth.RequireUser(func(w http.ResponseWriter, r *http.Request) {
+			s.postSessionSeed(w, r, sessionID)
+		})(w, r)
+		return
+	}
+
 	if parts[1] == "hls" {
 		auth.RequireUser(func(w http.ResponseWriter, r *http.Request) {
 			s.serveHLS(w, r, sessionID, parts[2:])
@@ -322,6 +330,53 @@ func (s *Server) stopSession(w http.ResponseWriter, r *http.Request, sessionID s
 	_ = s.Sessions.Stop(live)
 	if s.HLS != nil {
 		s.HLS.Stop(sessionID, true)
+	}
+	writeJSON(w, http.StatusOK, s.Sessions.ToStatus(live))
+}
+
+type addSeedBody struct {
+	TrackID int64 `json:"track_id"`
+}
+
+func (s *Server) postSessionSeed(w http.ResponseWriter, r *http.Request, sessionID string) {
+	u := auth.UserFrom(r.Context())
+	var body addSeedBody
+	if !decodeJSONBody(w, r, &body) {
+		return
+	}
+	if body.TrackID <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "track_id required"})
+		return
+	}
+	live, err := s.Sessions.Get(sessionID, u.ID)
+	if err != nil && err.Error() == "forbidden" && u.IsAdmin {
+		live, err = s.Sessions.GetAsAdmin(sessionID)
+	}
+	if err != nil {
+		if err.Error() == "forbidden" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if live == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	if err := s.Sessions.AddSeed(r.Context(), live, body.TrackID); err != nil {
+		code := http.StatusBadRequest
+		switch {
+		case errors.Is(err, session.ErrSessionStopped), errors.Is(err, session.ErrNotRadio):
+			code = http.StatusConflict
+		case errors.Is(err, session.ErrSeedDuplicate), errors.Is(err, session.ErrSeedCap),
+			errors.Is(err, session.ErrSeedNoEmbedding), errors.Is(err, session.ErrSeedTrackMissing):
+			code = http.StatusBadRequest
+		default:
+			code = http.StatusInternalServerError
+		}
+		writeJSON(w, code, map[string]string{"error": err.Error()})
+		return
 	}
 	writeJSON(w, http.StatusOK, s.Sessions.ToStatus(live))
 }

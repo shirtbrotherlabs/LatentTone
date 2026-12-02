@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-16
- * Last-modified: 2026-07-21
+ * Last-modified: 2026-07-28
  */
 
 import type {
@@ -161,6 +161,12 @@ export const api = {
   },
   stopSession(id: string) {
     return request<SessionStatus>(`/api/v1/sessions/${id}`, { method: "DELETE" });
+  },
+  addSessionSeed(id: string, trackId: number) {
+    return request<SessionStatus>(`/api/v1/sessions/${id}/seeds`, {
+      method: "POST",
+      body: JSON.stringify({ track_id: trackId }),
+    });
   },
   feedback(id: string, signal: string, trackId?: number) {
     return request<SessionStatus>(`/api/v1/sessions/${id}/feedback`, {

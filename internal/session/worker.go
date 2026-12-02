@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-15
+// Last-Modified: 2026-07-28
 
 package session
 
@@ -28,11 +29,15 @@ type NeighborFn func(ctx context.Context, seedTrackID int64, k int) ([]affinity.
 // VectorNeighborFn selects similar tracks for an arbitrary query vector (jitter path).
 type VectorNeighborFn func(ctx context.Context, query []float32, excludeTrackID int64, k int) ([]affinity.Neighbor, error)
 
+// MaxSessionSeeds caps how many track seeds a radio station may hold.
+const MaxSessionSeeds = 8
+
 // Live holds in-memory trajectory for an active listening session.
 type Live struct {
 	ID           string
 	UserID       int64
-	SeedTrackID  int64
+	SeedTrackID  int64   // primary seed; always SeedTrackIDs[0] when set
+	SeedTrackIDs []int64 // ordered unique seeds (radio multi-seed)
 	Status       string
 	Kind         string // db.SessionKindRadio | db.SessionKindAlbum
 	NowPlayingID int64
@@ -57,6 +62,15 @@ type Live struct {
 	mu sync.Mutex
 }
 
+var (
+	ErrNotRadio         = fmt.Errorf("session is not a radio station")
+	ErrSessionStopped   = fmt.Errorf("session stopped")
+	ErrSeedDuplicate    = fmt.Errorf("track is already a seed")
+	ErrSeedCap          = fmt.Errorf("seed limit reached (%d)", MaxSessionSeeds)
+	ErrSeedNoEmbedding  = fmt.Errorf("track has no ready embedding")
+	ErrSeedTrackMissing = fmt.Errorf("track not found")
+)
+
 // FeedbackAck is echoed on short-poll.
 type FeedbackAck struct {
 	Signal  string `json:"signal"`
@@ -66,12 +80,13 @@ type FeedbackAck struct {
 
 // StatusDTO is the short-poll JSON shape.
 type StatusDTO struct {
-	ID          string    `json:"id"`
-	UserID      int64     `json:"user_id"`
-	Status      string    `json:"status"`
-	Kind        string    `json:"kind,omitempty"`
-	SeedTrackID int64     `json:"seed_track_id"`
-	NowPlaying  *TrackRef `json:"now_playing"`
+	ID           string    `json:"id"`
+	UserID       int64     `json:"user_id"`
+	Status       string    `json:"status"`
+	Kind         string    `json:"kind,omitempty"`
+	SeedTrackID  int64     `json:"seed_track_id"`
+	SeedTrackIDs []int64   `json:"seed_track_ids,omitempty"`
+	NowPlaying   *TrackRef `json:"now_playing"`
 	// History is recently played/skipped tracks (oldest → newest), capped for SPA.
 	History        []TrackRef   `json:"history,omitempty"`
 	Queue          []TrackRef   `json:"queue"`
@@ -180,6 +195,7 @@ func (w *Worker) Create(ctx context.Context, userID, seedTrackID int64) (*Live, 
 		ID:              id,
 		UserID:          userID,
 		SeedTrackID:     seedTrackID,
+		SeedTrackIDs:    []int64{seedTrackID},
 		Status:          db.SessionStatusPlaying,
 		Kind:            db.SessionKindRadio,
 		NowPlayingID:    seedTrackID,
@@ -239,6 +255,7 @@ func (w *Worker) CreateAlbum(ctx context.Context, userID int64, trackIDs []int64
 		ID:              sid,
 		UserID:          userID,
 		SeedTrackID:     seed,
+		SeedTrackIDs:    []int64{seed},
 		Status:          db.SessionStatusPlaying,
 		Kind:            db.SessionKindAlbum,
 		NowPlayingID:    seed,
@@ -278,6 +295,19 @@ func (w *Worker) ensurePinned(live *Live) {
 	}
 	if live.ArtistPenalties == nil {
 		live.ArtistPenalties = map[string]float64{}
+	}
+	w.ensureSeeds(live)
+}
+
+func (w *Worker) ensureSeeds(live *Live) {
+	if live == nil {
+		return
+	}
+	if len(live.SeedTrackIDs) == 0 && live.SeedTrackID > 0 {
+		live.SeedTrackIDs = []int64{live.SeedTrackID}
+	}
+	if len(live.SeedTrackIDs) > 0 {
+		live.SeedTrackID = live.SeedTrackIDs[0]
 	}
 }
 
@@ -362,6 +392,7 @@ func (w *Worker) fillQueueFrom(ctx context.Context, live *Live, seedOverride int
 
 	// Snapshot under lock so concurrent poll/feedback can proceed during ANN.
 	live.mu.Lock()
+	w.ensureSeeds(live)
 	need := w.QueuePrefetch
 	pins, oldAuto := w.splitQueue(live)
 	existingAuto := append([]int64(nil), oldAuto...)
@@ -369,6 +400,7 @@ func (w *Worker) fillQueueFrom(ctx context.Context, live *Live, seedOverride int
 	sessionID := live.ID
 	nowPlaying := live.NowPlayingID
 	seedTrack := live.SeedTrackID
+	seedIDs := append([]int64(nil), live.SeedTrackIDs...)
 	recent := append([]int64(nil), live.Recent...)
 	tracksSinceBridge := live.TracksSinceBridge
 	bridgeInterval := live.BridgeInterval
@@ -396,6 +428,9 @@ func (w *Worker) fillQueueFrom(ctx context.Context, live *Live, seedOverride int
 		exclude[id] = struct{}{}
 	}
 	exclude[nowPlaying] = struct{}{}
+	for _, id := range seedIDs {
+		exclude[id] = struct{}{}
+	}
 
 	needMore := need - len(existingAuto)
 	if needMore <= 0 {
@@ -410,19 +445,24 @@ func (w *Worker) fillQueueFrom(ctx context.Context, live *Live, seedOverride int
 	}
 
 	prefs, _ := w.DB.GetRadioPrefs(userID)
-	seed := seedOverride
-	if seed == 0 {
-		seed = nowPlaying
-	}
-	if seed == 0 {
-		seed = seedTrack
-	}
-
 	poolK := w.NeighborPool
 	if poolK <= 0 {
 		poolK = affinity.DefaultPoolSize
 	}
-	candidates, err := w.queryNeighbors(ctx, seed, poolK, prefs)
+
+	var candidates []affinity.Neighbor
+	switch {
+	case seedOverride > 0:
+		candidates, err = w.queryNeighbors(ctx, seedOverride, poolK, prefs)
+	case len(seedIDs) >= 2:
+		candidates, err = w.queryCentroidNeighbors(ctx, seedIDs, poolK, prefs)
+	default:
+		seed := nowPlaying
+		if seed == 0 {
+			seed = seedTrack
+		}
+		candidates, err = w.queryNeighbors(ctx, seed, poolK, prefs)
+	}
 	if err != nil || len(candidates) == 0 {
 		ids, ferr := w.DB.ListTrackIDsNotMissing(needMore + 5)
 		live.mu.Lock()
@@ -559,6 +599,43 @@ func (w *Worker) queryNeighbors(ctx context.Context, seedTrackID int64, k int, p
 	return w.Neighbors(ctx, seedTrackID, k)
 }
 
+// queryCentroidNeighbors blends ready seed embeddings and searches from that vector.
+func (w *Worker) queryCentroidNeighbors(ctx context.Context, seedIDs []int64, k int, prefs db.RadioPrefs) ([]affinity.Neighbor, error) {
+	var vectors [][]float32
+	var exclude int64
+	for _, id := range seedIDs {
+		if exclude == 0 {
+			exclude = id
+		}
+		vecRow, err := w.DB.GetTrackVector(id)
+		if err != nil || vecRow == nil || vecRow.Status != db.VecReady || len(vecRow.Embedding) == 0 {
+			continue
+		}
+		vectors = append(vectors, vecRow.Embedding)
+	}
+	if len(vectors) == 0 {
+		return nil, fmt.Errorf("no ready seed embeddings")
+	}
+	q, err := affinity.Centroid(vectors)
+	if err != nil {
+		return nil, err
+	}
+	if prefs.QueryJitter {
+		alpha := prefs.JitterAlpha
+		if alpha <= 0 {
+			alpha = affinity.DefaultJitterAlpha
+		}
+		q = affinity.JitterVector(q, alpha, w.rng())
+	}
+	if w.VectorNeighbors != nil {
+		ns, err := w.VectorNeighbors(ctx, q, exclude, k)
+		if err == nil && len(ns) > 0 {
+			return ns, nil
+		}
+	}
+	return affinity.NeighborsByVector(ctx, w.DB, w.Store, q, exclude, k)
+}
+
 func (w *Worker) artistsForTrackIDs(ids []int64) []string {
 	var out []string
 	for _, id := range ids {
@@ -599,8 +676,10 @@ func (w *Worker) bridgeCandidates(userID int64, exclude map[int64]struct{}, pref
 }
 
 func (w *Worker) persist(live *Live, feedbackJSON string) error {
-	return w.DB.UpdateListeningSessionState(
-		live.ID, live.Status, live.NowPlayingID, live.Queue, feedbackJSON, "",
+	w.ensureSeeds(live)
+	seeds := append([]int64(nil), live.SeedTrackIDs...)
+	return w.DB.UpdateListeningSessionStateSeeds(
+		live.ID, live.Status, live.NowPlayingID, live.Queue, seeds, feedbackJSON, "",
 	)
 }
 
@@ -645,8 +724,13 @@ func (w *Worker) get(sessionID string, userID int64, asAdmin bool) (*Live, error
 		if updated, ok := parseSessionTime(row.UpdatedAt); ok && time.Since(updated) > ttl {
 			_ = w.DB.UpdateListeningSessionState(row.ID, db.SessionStatusStopped, nullInt64(row.NowPlayingID), nil, "", "idle reclaim")
 			queue, _ := db.ParseQueueJSON(nullString(row.QueueJSON))
+			seeds := row.EffectiveSeedTrackIDs()
+			primary := nullInt64(row.SeedTrackID)
+			if len(seeds) > 0 {
+				primary = seeds[0]
+			}
 			stopped := &Live{
-				ID: row.ID, UserID: row.UserID, SeedTrackID: nullInt64(row.SeedTrackID),
+				ID: row.ID, UserID: row.UserID, SeedTrackID: primary, SeedTrackIDs: seeds,
 				Status: db.SessionStatusStopped, Kind: row.Kind, NowPlayingID: nullInt64(row.NowPlayingID),
 				Queue: queue, Pinned: map[int64]struct{}{}, Sources: map[int64]string{},
 				Recent: []int64{}, ArtistPenalties: map[string]float64{},
@@ -660,10 +744,16 @@ func (w *Worker) get(sessionID string, userID int64, asAdmin bool) (*Live, error
 	if t, ok := parseSessionTime(row.CreatedAt); ok {
 		created = t
 	}
+	seeds := row.EffectiveSeedTrackIDs()
+	primary := nullInt64(row.SeedTrackID)
+	if len(seeds) > 0 {
+		primary = seeds[0]
+	}
 	live = &Live{
 		ID:              row.ID,
 		UserID:          row.UserID,
-		SeedTrackID:     nullInt64(row.SeedTrackID),
+		SeedTrackID:     primary,
+		SeedTrackIDs:    seeds,
 		Status:          row.Status,
 		Kind:            row.Kind,
 		NowPlayingID:    nullInt64(row.NowPlayingID),
@@ -797,8 +887,12 @@ func (w *Worker) applyTrackStarted(live *Live, trackID int64, source, artist str
 		live.BridgeQueued = false
 		live.TracksSinceBridge = 0
 		live.BridgeInterval = affinity.BridgeCadenceMin + w.rng().Intn(affinity.BridgeCadenceMax-affinity.BridgeCadenceMin+1)
-		// Bridge becomes the new Radio seed / neighborhood anchor.
-		live.SeedTrackID = trackID
+		// Single-seed stations re-anchor to the bridge track. Multi-seed lists stay intact.
+		w.ensureSeeds(live)
+		if len(live.SeedTrackIDs) < 2 {
+			live.SeedTrackID = trackID
+			live.SeedTrackIDs = []int64{trackID}
+		}
 		return
 	}
 	if source != "user_pin" {
@@ -1126,6 +1220,66 @@ func (w *Worker) Stop(live *Live) error {
 	return w.persist(live, "")
 }
 
+// AddSeed appends a track to the radio station's seed set and refills the auto queue
+// from the new multi-seed centroid (when 2+ seeds).
+func (w *Worker) AddSeed(ctx context.Context, live *Live, trackID int64) error {
+	_ = ctx
+	if live == nil {
+		return fmt.Errorf("nil session")
+	}
+	if trackID <= 0 {
+		return ErrSeedTrackMissing
+	}
+	tr, err := w.DB.GetTrack(trackID)
+	if err != nil {
+		return err
+	}
+	if tr == nil || tr.MissingAt.Valid {
+		return ErrSeedTrackMissing
+	}
+	vec, err := w.DB.GetTrackVector(trackID)
+	if err != nil {
+		return err
+	}
+	if vec == nil || vec.Status != db.VecReady || len(vec.Embedding) == 0 {
+		return ErrSeedNoEmbedding
+	}
+
+	live.mu.Lock()
+	if live.Status == db.SessionStatusStopped {
+		live.mu.Unlock()
+		return ErrSessionStopped
+	}
+	if live.Kind == db.SessionKindAlbum {
+		live.mu.Unlock()
+		return ErrNotRadio
+	}
+	w.ensureSeeds(live)
+	for _, id := range live.SeedTrackIDs {
+		if id == trackID {
+			live.mu.Unlock()
+			return ErrSeedDuplicate
+		}
+	}
+	if len(live.SeedTrackIDs) >= MaxSessionSeeds {
+		live.mu.Unlock()
+		return ErrSeedCap
+	}
+	live.SeedTrackIDs = append(live.SeedTrackIDs, trackID)
+	live.SeedTrackID = live.SeedTrackIDs[0]
+	// Drop auto-prefetch so the new centroid takes effect promptly; keep user pins.
+	pins, _ := w.splitQueue(live)
+	live.Queue = append([]int64(nil), pins...)
+	if err := w.persist(live, ""); err != nil {
+		live.mu.Unlock()
+		return err
+	}
+	live.mu.Unlock()
+
+	w.scheduleQueueRefill(live, 0)
+	return nil
+}
+
 // StatusDTO builds short-poll payload.
 func (w *Worker) ToStatus(live *Live) StatusDTO {
 	live.mu.Lock()
@@ -1136,6 +1290,7 @@ func (w *Worker) ToStatus(live *Live) StatusDTO {
 		Status:         live.Status,
 		Kind:           live.Kind,
 		SeedTrackID:    live.SeedTrackID,
+		SeedTrackIDs:   append([]int64(nil), live.SeedTrackIDs...),
 		HLSURL:         fmt.Sprintf("/api/v1/sessions/%s/hls/index.m3u8", live.ID),
 		ProgressiveURL: "",
 		History:        []TrackRef{},

@@ -1078,6 +1078,11 @@ textarea {
   color: var(--ink-muted);
 }
 
+.np-seeds {
+  margin: 0.35rem 0 0;
+  font-size: 0.8rem;
+}
+
 .fp-idle {
   grid-column: 1 / -1;
   color: var(--ink-muted);
