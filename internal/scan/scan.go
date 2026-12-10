@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-15
-// Last-Modified: 2026-07-18
+// Last-Modified: 2026-12-10
 
 package scan
 
@@ -178,7 +178,8 @@ func (s *Scanner) FullOpts(trigger string, opts Options) (*Result, error) {
 					s.Log.Printf("cover %s: %v", j.rel, err)
 				}
 				if cover == "" {
-					cover = EnsureEmbeddedCover(j.abs, albumDir, root, s.Cfg.CoverCacheDir)
+					cover = EnsureEmbeddedCover(j.abs, albumDir, root, s.Cfg.CoverCacheDir,
+						AlbumCoverKey(in.AlbumArtist, in.Artists, in.Album))
 				}
 				in.CoverPath = cover
 				writes <- in
@@ -307,7 +308,8 @@ func (s *Scanner) ScanPath(absPath string) error {
 	albumDir := filepath.Dir(absPath)
 	cover, _ := FindCover(albumDir, root, s.Cfg.CoverNames)
 	if cover == "" {
-		cover = EnsureEmbeddedCover(absPath, albumDir, root, s.Cfg.CoverCacheDir)
+		cover = EnsureEmbeddedCover(absPath, albumDir, root, s.Cfg.CoverCacheDir,
+			AlbumCoverKey(in.AlbumArtist, in.Artists, in.Album))
 	}
 	in.CoverPath = cover
 	_, err = s.DB.UpsertTrack(in)

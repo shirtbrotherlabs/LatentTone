@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-15
+// Last-Modified: 2026-12-10
 
 package scan
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,9 +17,25 @@ import (
 	"github.com/shirtbrotherlabs/LatentTone/internal/tags"
 )
 
-// coverExtractLocks serializes embedded-art extraction per album directory so
+// coverExtractLocks serializes embedded-art extraction per cache file so
 // concurrent scan workers don't race to write the same cache file.
-var coverExtractLocks sync.Map // albumDir -> *sync.Mutex
+var coverExtractLocks sync.Map // cache-relative cover stem -> *sync.Mutex
+
+// AlbumCoverKey identifies the catalog album a track belongs to, using the same
+// album-artist fallback as the catalog upsert (album artist, else first track
+// artist). It is case-folded to match the catalog's case-insensitive
+// (artist, title) uniqueness. Empty when the track has no album tag.
+func AlbumCoverKey(albumArtist string, artists []string, album string) string {
+	album = strings.TrimSpace(album)
+	if album == "" {
+		return ""
+	}
+	artist := strings.TrimSpace(albumArtist)
+	if artist == "" && len(artists) > 0 {
+		artist = strings.TrimSpace(artists[0])
+	}
+	return strings.ToLower(artist) + "\x00" + strings.ToLower(album)
+}
 
 // FindCover looks for a preferred cover filename in albumDir and returns a
 // path relative to libraryRoot (slash-separated), or empty if none found.
@@ -66,9 +85,14 @@ func FindCover(albumDir, libraryRoot string, names []string) (string, error) {
 // album's location in the library. It returns a library-root-relative cover
 // path (matching sidecar semantics) or empty when no art is available.
 //
+// albumKey (see AlbumCoverKey) scopes the cached file to one album, so a folder
+// holding loose tracks from several albums yields one cover per album instead
+// of every album reusing whichever track was extracted first. An empty key
+// falls back to a single per-folder cover.
+//
 // The library is mounted read-only, so extracted art lives in cacheDir; the
 // cover HTTP handler falls back to cacheDir when the path is absent on disk.
-func EnsureEmbeddedCover(audioAbs, albumDir, libraryRoot, cacheDir string) string {
+func EnsureEmbeddedCover(audioAbs, albumDir, libraryRoot, cacheDir, albumKey string) string {
 	if cacheDir == "" {
 		return ""
 	}
@@ -78,14 +102,20 @@ func EnsureEmbeddedCover(audioAbs, albumDir, libraryRoot, cacheDir string) strin
 	}
 	relDir = filepath.ToSlash(relDir)
 
-	muAny, _ := coverExtractLocks.LoadOrStore(albumDir, &sync.Mutex{})
+	stem := relDir + "/cover"
+	if albumKey != "" {
+		sum := sha1.Sum([]byte(albumKey))
+		stem += "-" + hex.EncodeToString(sum[:])[:12]
+	}
+
+	muAny, _ := coverExtractLocks.LoadOrStore(stem, &sync.Mutex{})
 	mu := muAny.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
 
 	// Reuse a previously extracted cover if present.
 	for _, ext := range []string{".jpg", ".png", ".gif", ".webp", ".bmp"} {
-		relCover := relDir + "/cover" + ext
+		relCover := stem + ext
 		if _, err := os.Stat(filepath.Join(cacheDir, filepath.FromSlash(relCover))); err == nil {
 			return relCover
 		}
@@ -95,7 +125,7 @@ func EnsureEmbeddedCover(audioAbs, albumDir, libraryRoot, cacheDir string) strin
 	if !ok || len(art.Data) == 0 {
 		return ""
 	}
-	relCover := relDir + "/cover" + art.Ext()
+	relCover := stem + art.Ext()
 	dest := filepath.Join(cacheDir, filepath.FromSlash(relCover))
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return ""
