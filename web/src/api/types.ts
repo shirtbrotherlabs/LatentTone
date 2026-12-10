@@ -96,6 +96,13 @@ export type CatalogAlbum = {
   artist_id?: number;
   year?: number | null;
   cover_url?: string;
+  /** Artist view only: inferred from track numbering (see ClassifyAlbum). */
+  completeness?: "complete" | "incomplete" | "fragment";
+  /** Distinct songs present (duplicate copies count once). */
+  song_count?: number;
+  /** Numbered slots present / expected (1..max per disc); omitted when unnumbered. */
+  present_tracks?: number;
+  expected_tracks?: number;
 };
 
 export type CatalogArtist = {

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-16
- * Last-modified: 2026-07-21
+ * Last-modified: 2026-12-10
  */
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -141,17 +141,44 @@ export function ArtistDetail() {
           Start radio from artist
         </button>
       ) : null}
-      <div className="cover-grid" style={{ marginTop: "1rem" }}>
-        {albums.map((al) => (
-          <Link key={al.id} className="tile tile-cover-card" to={`/library/albums/${al.id}`}>
-            <CoverThumb url={al.cover_url} label={al.title} />
-            <h3>{al.title}</h3>
-            <p>{al.year ?? "—"}</p>
-          </Link>
-        ))}
-      </div>
+      {ARTIST_ALBUM_GROUPS.map((g) => {
+        const group = albums.filter((al) => (al.completeness ?? "complete") === g.key);
+        if (group.length === 0) return null;
+        const onlyGroup = group.length === albums.length;
+        return (
+          <section key={g.key}>
+            {onlyGroup ? null : <h3 className="section-title">{g.title}</h3>}
+            <div className="cover-grid" style={{ marginTop: onlyGroup ? "1rem" : undefined }}>
+              {group.map((al) => (
+                <Link key={al.id} className="tile tile-cover-card" to={`/library/albums/${al.id}`}>
+                  <CoverThumb url={al.cover_url} label={al.title} />
+                  <h3>{al.title}</h3>
+                  <p>{albumTileMeta(al)}</p>
+                </Link>
+              ))}
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
+}
+
+/** Artist view groups, in the server's sort order (see ListAlbumsByArtist). */
+const ARTIST_ALBUM_GROUPS: { key: NonNullable<CatalogAlbum["completeness"]>; title: string }[] = [
+  { key: "complete", title: "Albums" },
+  { key: "incomplete", title: "Incomplete albums" },
+  { key: "fragment", title: "Singles & fragments" },
+];
+
+function albumTileMeta(al: CatalogAlbum): string {
+  const parts = [al.year ? String(al.year) : "—"];
+  if (al.completeness === "incomplete" && al.expected_tracks) {
+    parts.push(`${al.present_tracks ?? 0} of ${al.expected_tracks} tracks`);
+  } else if (al.completeness === "fragment" && al.song_count) {
+    parts.push(al.song_count === 1 ? "1 track" : `${al.song_count} tracks`);
+  }
+  return parts.join(" · ");
 }
 
 export function AlbumsList() {

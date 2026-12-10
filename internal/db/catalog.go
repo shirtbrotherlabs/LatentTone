@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-15
-// Last-Modified: 2026-07-18
+// Last-Modified: 2026-12-10
 
 package db
 
@@ -556,6 +556,8 @@ type Album struct {
 	Year      sql.NullInt64
 	CoverPath sql.NullString
 	Artist    string
+	// Completeness is filled only by ListAlbumsByArtist (zero value elsewhere).
+	Completeness AlbumCompleteness
 }
 
 // Track is a browse row.
@@ -635,7 +637,8 @@ func (d *DB) GetArtist(id int64) (*Artist, error) {
 	return &a, nil
 }
 
-// ListAlbumsByArtist lists albums for an artist.
+// ListAlbumsByArtist lists albums for an artist: complete albums first, then
+// incomplete ones, then 1–2 song fragments; (year, title) within each group.
 func (d *DB) ListAlbumsByArtist(artistID int64) ([]Album, error) {
 	rows, err := d.SQL.Query(`
 SELECT al.id, al.artist_id, al.title, al.year, al.cover_path, COALESCE(a.name, '')
@@ -647,8 +650,16 @@ ORDER BY al.year, al.title`, artistID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	return scanAlbums(rows)
+	albums, err := scanAlbums(rows)
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if err := d.annotateAlbumCompleteness(artistID, albums); err != nil {
+		return nil, err
+	}
+	SortAlbumsByCompleteness(albums)
+	return albums, nil
 }
 
 // GetAlbum returns album with artist name.

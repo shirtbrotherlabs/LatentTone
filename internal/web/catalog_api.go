@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-16
+// Last-Modified: 2026-12-10
 
 package web
 
@@ -316,6 +317,14 @@ func albumJSON(al *db.Album) map[string]any {
 	}
 	if al.CoverPath.Valid && al.CoverPath.String != "" {
 		m["cover_url"] = "/covers/" + al.CoverPath.String
+	}
+	if c := al.Completeness; c.Class != "" {
+		m["completeness"] = c.Class
+		m["song_count"] = c.Songs
+		if c.ExpectedTracks > 0 {
+			m["present_tracks"] = c.PresentTracks
+			m["expected_tracks"] = c.ExpectedTracks
+		}
 	}
 	return m
 }
