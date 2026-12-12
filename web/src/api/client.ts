@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-16
- * Last-modified: 2026-07-28
+ * Last-modified: 2026-12-10
  */
 
 import type {
@@ -231,17 +231,27 @@ export const api = {
       `/api/v1/catalog/artists/${id}`,
     );
   },
-  listAlbums(limit = 500) {
-    return request<{ albums: CatalogAlbum[] }>(`/api/v1/catalog/albums?limit=${limit}`);
+  /** shuffleSeed > 0 returns a random sample in an order repeatable for that seed. */
+  listAlbums(limit = 500, shuffleSeed = 0) {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (shuffleSeed > 0) {
+      params.set("order", "random");
+      params.set("seed", String(shuffleSeed));
+    }
+    return request<{ albums: CatalogAlbum[] }>(`/api/v1/catalog/albums?${params}`);
   },
   getAlbum(id: number) {
     return request<{ album: CatalogAlbum; tracks: CatalogTrack[] }>(
       `/api/v1/catalog/albums/${id}`,
     );
   },
-  listTracks(opts: { limit?: number; q?: string; year?: number } = {}) {
+  listTracks(opts: { limit?: number; q?: string; year?: number; shuffleSeed?: number } = {}) {
     const params = new URLSearchParams();
     if (opts.limit) params.set("limit", String(opts.limit));
+    if (opts.shuffleSeed && opts.shuffleSeed > 0) {
+      params.set("order", "random");
+      params.set("seed", String(opts.shuffleSeed));
+    }
     if (opts.q) params.set("q", opts.q);
     if (opts.year) params.set("year", String(opts.year));
     const qs = params.toString();

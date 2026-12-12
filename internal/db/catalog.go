@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -723,7 +724,7 @@ WHERE t.id = ?`, id)
 
 // ListTracks returns recent non-missing tracks (browse index).
 func (d *DB) ListTracks(limit int) ([]Track, error) {
-	return d.ListTracksFiltered(limit, "", 0)
+	return d.ListTracksFiltered(limit, "", 0, 0)
 }
 
 // ListSeedSuggestions returns up to limit random non-missing tracks for Now Playing
@@ -794,7 +795,9 @@ LIMIT ?`
 
 // ListTracksFiltered lists non-missing tracks with optional title substring and year.
 // year == 0 means any year. q is matched case-insensitively against title/artist/album.
-func (d *DB) ListTracksFiltered(limit int, q string, year int) ([]Track, error) {
+// A non-zero shuffleSeed returns a random sample of the matches in a random order
+// that is repeatable for the same seed, instead of the first limit tracks by title.
+func (d *DB) ListTracksFiltered(limit int, q string, year int, shuffleSeed int64) ([]Track, error) {
 	if limit <= 0 {
 		limit = 200
 	}
@@ -826,7 +829,7 @@ FROM tracks t
 LEFT JOIN albums al ON al.id = t.album_id
 LEFT JOIN artists a ON a.id = al.artist_id
 WHERE ` + strings.Join(where, " AND ") + `
-ORDER BY t.title
+ORDER BY ` + browseOrder(shuffleSeed, "t.title") + `
 LIMIT ?`
 	rows, err := d.SQL.Query(sqlStr, args...)
 	if err != nil {
@@ -836,8 +839,9 @@ LIMIT ?`
 	return scanTracks(rows)
 }
 
-// ListAlbums returns albums with at least one non-missing track.
-func (d *DB) ListAlbums(limit int) ([]Album, error) {
+// ListAlbums returns albums with at least one non-missing track, by title or,
+// for a non-zero shuffleSeed, a random sample in a repeatable random order.
+func (d *DB) ListAlbums(limit int, shuffleSeed int64) ([]Album, error) {
 	if limit <= 0 {
 		limit = 500
 	}
@@ -849,7 +853,7 @@ SELECT al.id, al.artist_id, al.title, al.year, al.cover_path, COALESCE(a.name, '
 FROM albums al
 LEFT JOIN artists a ON a.id = al.artist_id
 WHERE EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.missing_at IS NULL)
-ORDER BY al.title
+ORDER BY `+browseOrder(shuffleSeed, "al.title")+`
 LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -893,7 +897,7 @@ ORDER BY y.year DESC`)
 
 // ListTracksByYear lists tracks whose release year matches (track year, else album year).
 func (d *DB) ListTracksByYear(year, limit int) ([]Track, error) {
-	return d.ListTracksFiltered(limit, "", year)
+	return d.ListTracksFiltered(limit, "", year, 0)
 }
 
 // Counts returns basic catalog counts.
@@ -955,4 +959,14 @@ func FormatDuration(ms sql.NullInt64) string {
 	}
 	sec := ms.Int64 / 1000
 	return fmt.Sprintf("%d:%02d", sec/60, sec%60)
+}
+
+// browseOrder is the ORDER BY expression for a browse list: column, or a seeded
+// RAND() so the same seed yields the same shuffle (e.g. when the user navigates
+// back to a shuffled list).
+func browseOrder(shuffleSeed int64, column string) string {
+	if shuffleSeed != 0 {
+		return "RAND(" + strconv.FormatInt(shuffleSeed, 10) + ")"
+	}
+	return column
 }

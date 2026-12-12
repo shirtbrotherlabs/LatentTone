@@ -1290,6 +1290,11 @@ textarea {
   --cover-cols: 6;
 }
 
+/* Shuffled: no A–Z index, so the cover grid takes the full width. */
+.artist-browse.artist-browse-shuffled {
+  grid-template-columns: 1fr;
+}
+
 .artist-cell {
   min-width: 0;
 }
