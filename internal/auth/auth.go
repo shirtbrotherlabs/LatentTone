@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-15
+// Last-Modified: 2026-12-16
 
 package auth
 
@@ -255,12 +256,34 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 		}
 		u, sess, err := m.ResolveToken(token)
 		if err == nil && u != nil {
+			m.slideExpiry(w, r, sess)
 			ctx := context.WithValue(r.Context(), ctxUserKey, u)
 			ctx = context.WithValue(ctx, ctxSessionKey, sess)
 			r = r.WithContext(ctx)
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// slideExpiry extends a session that is past half its lifetime, so a user who
+// keeps using the app stays signed in; only TTL of inactivity logs them out.
+// The browser cookie (which also carries Max-Age=TTL) is re-issued alongside.
+func (m *Manager) slideExpiry(w http.ResponseWriter, r *http.Request, sess *db.AuthSession) {
+	if sess == nil || m.TTL <= 0 {
+		return
+	}
+	exp, err := time.Parse(time.RFC3339, sess.ExpiresAt)
+	if err != nil || time.Until(exp) > m.TTL/2 {
+		return
+	}
+	expires, err := m.DB.ExtendAuthSession(sess.ID, m.TTL)
+	if err != nil {
+		return
+	}
+	sess.ExpiresAt = expires
+	if c, err := r.Cookie(CookieName); err == nil && c.Value == sess.ID {
+		m.SetSessionCookie(w, sess.ID)
+	}
 }
 
 // RequireUser returns 403 unless a user is on the context (or open mode).

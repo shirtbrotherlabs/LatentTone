@@ -186,6 +186,14 @@ func (d *DB) TouchAuthSession(id string) error {
 	return err
 }
 
+// ExtendAuthSession pushes a session's expiry to now+ttl (sliding expiry for
+// active users) and returns the new expires_at.
+func (d *DB) ExtendAuthSession(id string, ttl time.Duration) (string, error) {
+	expires := time.Now().UTC().Add(ttl).Format(time.RFC3339)
+	_, err := d.SQL.Exec(`UPDATE auth_sessions SET expires_at = ? WHERE id = ?`, expires, id)
+	return expires, err
+}
+
 // DeleteAuthSession removes a session row.
 func (d *DB) DeleteAuthSession(id string) error {
 	_, err := d.SQL.Exec(`DELETE FROM auth_sessions WHERE id = ?`, id)

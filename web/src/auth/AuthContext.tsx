@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-16
+ * Last-modified: 2026-12-16
  */
 
 import {
@@ -14,7 +15,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { api } from "../api/client";
+import { api, SESSION_EXPIRED_EVENT } from "../api/client";
 import type { User } from "../api/types";
 
 type AuthState = {
@@ -56,6 +57,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearLegacyBearer();
     void refresh();
   }, [refresh]);
+
+  // Login expired mid-use: forget the user so the app routes to /login.
+  useEffect(() => {
+    const onExpired = () => setUser(null);
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+  }, []);
 
   const login = useCallback(async (username: string, password: string) => {
     const res = await api.login(username, password);

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-16
- * Last-modified: 2026-12-10
+ * Last-modified: 2026-12-16
  */
 
 import type {
@@ -41,6 +41,13 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Fired when the server says the login is gone (expired or revoked), so the
+ * auth layer can drop back to the sign-in screen instead of every page showing
+ * a raw "unauthorized" error. RequireUser answers 403 {"error":"unauthorized"}.
+ */
+export const SESSION_EXPIRED_EVENT = "lt:session-expired";
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
@@ -67,6 +74,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       data && typeof data === "object" && data !== null && "error" in data
         ? String((data as { error: unknown }).error)
         : res.statusText;
+    if ((res.status === 401 || res.status === 403) && msg === "unauthorized") {
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+    }
     throw new ApiError(res.status, msg || "request failed");
   }
   return data as T;
