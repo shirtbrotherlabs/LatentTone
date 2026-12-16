@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-15
-// Last-Modified: 2026-07-28
+// Last-Modified: 2026-12-15
 
 package db
 
@@ -266,8 +266,10 @@ type ListeningSession struct {
 	SeedTrackIDs []int64 // multi-seed list; empty means fall back to SeedTrackID
 	Status       string
 	Kind         string
-	NowPlayingID sql.NullInt64
-	QueueJSON    sql.NullString
+	// ContinueRadio: an album session turns into a radio station after its last track.
+	ContinueRadio bool
+	NowPlayingID  sql.NullInt64
+	QueueJSON     sql.NullString
 	LastFeedback sql.NullString
 	ErrorMessage sql.NullString
 	CreatedAt    string
@@ -320,7 +322,7 @@ func scanListeningSession(scanner interface {
 	var s ListeningSession
 	var seedsNS sql.NullString
 	err := scanner.Scan(
-		&s.ID, &s.UserID, &s.SeedTrackID, &seedsNS, &s.Status, &s.Kind, &s.NowPlayingID,
+		&s.ID, &s.UserID, &s.SeedTrackID, &seedsNS, &s.Status, &s.Kind, &s.ContinueRadio, &s.NowPlayingID,
 		&s.QueueJSON, &s.LastFeedback, &s.ErrorMessage, &s.CreatedAt, &s.UpdatedAt,
 	)
 	if err != nil {
@@ -343,7 +345,7 @@ func nullStringValue(ns sql.NullString) string {
 // GetListeningSession loads a session by id.
 func (d *DB) GetListeningSession(id string) (*ListeningSession, error) {
 	row := d.SQL.QueryRow(`
-SELECT id, user_id, seed_track_id, seed_track_ids, status, COALESCE(kind, 'radio'), now_playing_id, queue_json, last_feedback, error_message, created_at, updated_at
+SELECT id, user_id, seed_track_id, seed_track_ids, status, COALESCE(kind, 'radio'), continue_radio, now_playing_id, queue_json, last_feedback, error_message, created_at, updated_at
 FROM listening_sessions WHERE id = ?`, id)
 	s, err := scanListeningSession(row)
 	if err == sql.ErrNoRows {
@@ -353,6 +355,14 @@ FROM listening_sessions WHERE id = ?`, id)
 		return nil, err
 	}
 	return s, nil
+}
+
+// SetListeningSessionMode records a session's kind and album → radio continuation flag
+// (set when an album session starts, and when it turns into a radio station).
+func (d *DB) SetListeningSessionMode(id, kind string, continueRadio bool) error {
+	_, err := d.SQL.Exec(`UPDATE listening_sessions SET kind = ?, continue_radio = ?, updated_at = ? WHERE id = ?`,
+		kind, boolInt(continueRadio), Now(), id)
+	return err
 }
 
 // UpdateListeningSessionState persists status, now-playing, queue, seeds, and optional feedback ack.
@@ -553,7 +563,7 @@ func (d *DB) ListRecentListeningSessions(userID int64, limit int) ([]ListeningSe
 		limit = 50
 	}
 	rows, err := d.SQL.Query(`
-SELECT id, user_id, seed_track_id, seed_track_ids, status, COALESCE(kind, 'radio'), now_playing_id, queue_json, last_feedback, error_message, created_at, updated_at
+SELECT id, user_id, seed_track_id, seed_track_ids, status, COALESCE(kind, 'radio'), continue_radio, now_playing_id, queue_json, last_feedback, error_message, created_at, updated_at
 FROM listening_sessions
 WHERE user_id = ? AND COALESCE(kind, 'radio') = ?
 ORDER BY

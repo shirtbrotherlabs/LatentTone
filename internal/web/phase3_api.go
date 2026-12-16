@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-15
-// Last-Modified: 2026-07-28
+// Last-Modified: 2026-12-15
 
 package web
 
@@ -142,6 +142,10 @@ type createSessionBody struct {
 	SeedPlaylistID int64  `json:"seed_playlist_id"`
 	SeedAlbumID    int64  `json:"seed_album_id"`
 	Mode           string `json:"mode"` // ""|"radio" or "album"
+	// ContinueRadio (album mode): keep playing a radio station seeded from the
+	// album after its last track. Omitted → the user's saved preference; when
+	// given, it is also saved as the new preference.
+	ContinueRadio *bool `json:"continue_radio"`
 }
 
 func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
@@ -249,7 +253,12 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "album has no playable tracks"})
 			return
 		}
-		live, err := s.Sessions.CreateAlbum(r.Context(), u.ID, ids)
+		continueRadio, err := s.albumContinueRadio(u.ID, body.ContinueRadio)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		live, err := s.Sessions.CreateAlbum(r.Context(), u.ID, ids, continueRadio)
 		if err != nil {
 			msg := err.Error()
 			code := http.StatusBadRequest
@@ -289,6 +298,27 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, s.Sessions.ToStatus(live))
+}
+
+// albumContinueRadio resolves the album → radio choice for a new album session:
+// an explicit request value is saved as the user's sticky preference; otherwise
+// the saved preference applies.
+func (s *Server) albumContinueRadio(userID int64, requested *bool) (bool, error) {
+	prefs, err := s.DB.GetRadioPrefs(userID)
+	if err != nil {
+		return false, err
+	}
+	if requested == nil {
+		return prefs.AlbumContinueRadio, nil
+	}
+	if prefs.AlbumContinueRadio != *requested {
+		prefs.AlbumContinueRadio = *requested
+		prefs.UserID = userID
+		if _, err := s.DB.UpsertRadioPrefs(prefs); err != nil {
+			return false, err
+		}
+	}
+	return *requested, nil
 }
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request, sessionID string) {
@@ -515,7 +545,6 @@ func (s *Server) deleteQueueTrack(w http.ResponseWriter, r *http.Request, sessio
 	}
 	writeJSON(w, http.StatusOK, s.Sessions.ToStatus(live))
 }
-
 
 type queueOrderBody struct {
 	TrackIDs []int64 `json:"track_ids"`

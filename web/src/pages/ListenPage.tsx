@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-17
- * Last-modified: 2026-07-27
+ * Last-modified: 2026-12-15
  */
 
 import { useState } from "react";
@@ -177,6 +177,9 @@ export function ListenPage() {
                   Seeds: {seedIds.length}
                   {seedIds.length > 1 ? " (centroid blend)" : ""}
                 </p>
+              ) : null}
+              {!isRadio && status?.continue_radio ? (
+                <p className="np-seeds muted">Radio continues after the album</p>
               ) : null}
             </div>
           </div>

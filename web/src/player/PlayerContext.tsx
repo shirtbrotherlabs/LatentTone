@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-16
- * Last-modified: 2026-07-28
+ * Last-modified: 2026-12-15
  */
 
 import {
@@ -74,7 +74,8 @@ type PlayerState = {
   duration: number;
   startRadio: (seed: number | CreateSessionSeed) => Promise<void>;
   /** Play an album linearly (no Radio / ANN). */
-  playAlbum: (albumId: number) => Promise<void>;
+  /** continueRadio: after the last track, keep playing a station seeded from the album. */
+  playAlbum: (albumId: number, continueRadio?: boolean) => Promise<void>;
   /**
    * Resume an active station worker when possible; otherwise start a new session
    * seeded from the station's last now-playing (or seed) track.
@@ -573,8 +574,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   );
 
   const playAlbum = useCallback(
-    async (albumId: number) => {
-      await startRadio({ mode: "album", seed_album_id: albumId });
+    async (albumId: number, continueRadio?: boolean) => {
+      await startRadio({ mode: "album", seed_album_id: albumId, continue_radio: continueRadio });
     },
     [startRadio],
   );

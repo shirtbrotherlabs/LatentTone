@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-15
+// Last-Modified: 2026-12-15
 
 package web
 
@@ -44,6 +45,7 @@ type radioPrefsPatch struct {
 	ArtistPenalty  *bool    `json:"artist_penalty"`
 	BoundedRandom  *bool    `json:"bounded_random"`
 	JitterAlpha    *float64 `json:"jitter_alpha"`
+	AlbumContinue  *bool    `json:"album_continue_radio"`
 }
 
 func (s *Server) patchRadioPrefs(w http.ResponseWriter, r *http.Request, userID int64) {
@@ -73,6 +75,9 @@ func (s *Server) patchRadioPrefs(w http.ResponseWriter, r *http.Request, userID 
 	}
 	if body.JitterAlpha != nil {
 		cur.JitterAlpha = *body.JitterAlpha
+	}
+	if body.AlbumContinue != nil {
+		cur.AlbumContinueRadio = *body.AlbumContinue
 	}
 	cur.UserID = userID
 	out, err := s.DB.UpsertRadioPrefs(cur)

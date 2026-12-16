@@ -150,6 +150,7 @@ export const api = {
             seed_playlist_id: seed.seed_playlist_id,
             seed_album_id: seed.seed_album_id,
             mode: seed.mode,
+            continue_radio: seed.continue_radio,
           };
     return request<SessionStatus>("/api/v1/sessions", {
       method: "POST",

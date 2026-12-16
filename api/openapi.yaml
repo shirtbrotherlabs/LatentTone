@@ -1557,6 +1557,11 @@ components:
           minimum: 0
           maximum: 0.5
           description: Scale of query-vector Gaussian noise when query_jitter is on
+        album_continue_radio:
+          type: boolean
+          description: |
+            Sticky album-page choice: keep playing a radio station seeded from the
+            album after its last track (default false).
         updated_at:
           type: string
           format: date-time
@@ -1580,6 +1585,8 @@ components:
           format: double
           minimum: 0
           maximum: 0.5
+        album_continue_radio:
+          type: boolean
 
     StreamPrefs:
       type: object
@@ -1655,6 +1662,13 @@ components:
           type: string
           enum: [radio, album]
           description: album = finite playthrough (no Radio ANN); requires seed_album_id
+        continue_radio:
+          type: boolean
+          description: |
+            Album mode only. When true, the session turns into a radio station
+            seeded from the album's tracks as the last album track starts, and
+            plays on endlessly. Omitted → the user's `album_continue_radio`
+            preference; when given, it is saved as that preference.
 
     StationList:
       type: object

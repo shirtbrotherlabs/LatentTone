@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-15
-// Last-Modified: 2026-07-28
+// Last-Modified: 2026-12-15
 
 package session
 
@@ -40,11 +40,15 @@ type Live struct {
 	SeedTrackIDs []int64 // ordered unique seeds (radio multi-seed)
 	Status       string
 	Kind         string // db.SessionKindRadio | db.SessionKindAlbum
-	NowPlayingID int64
-	Queue        []int64
-	Pinned       map[int64]struct{} // user_pin track ids (ADR-007 V5b)
-	Sources      map[int64]string   // track_id → source tag (user_pin | radio_bridge | album)
-	Recent       []int64
+	// ContinueRadio: an album session turns into a radio station when its last
+	// track starts, seeded from ContinueSeeds (or the last album track).
+	ContinueRadio bool
+	ContinueSeeds []int64
+	NowPlayingID  int64
+	Queue         []int64
+	Pinned        map[int64]struct{} // user_pin track ids (ADR-007 V5b)
+	Sources       map[int64]string   // track_id → source tag (user_pin | radio_bridge | album)
+	Recent        []int64
 	// History is previously played/skipped tracks (most recent at end). Used by Back.
 	History      []int64
 	LastFeedback FeedbackAck
@@ -80,13 +84,15 @@ type FeedbackAck struct {
 
 // StatusDTO is the short-poll JSON shape.
 type StatusDTO struct {
-	ID           string    `json:"id"`
-	UserID       int64     `json:"user_id"`
-	Status       string    `json:"status"`
-	Kind         string    `json:"kind,omitempty"`
-	SeedTrackID  int64     `json:"seed_track_id"`
-	SeedTrackIDs []int64   `json:"seed_track_ids,omitempty"`
-	NowPlaying   *TrackRef `json:"now_playing"`
+	ID     string `json:"id"`
+	UserID int64  `json:"user_id"`
+	Status string `json:"status"`
+	Kind   string `json:"kind,omitempty"`
+	// ContinueRadio is set on album sessions that will continue as radio after the album.
+	ContinueRadio bool      `json:"continue_radio,omitempty"`
+	SeedTrackID   int64     `json:"seed_track_id"`
+	SeedTrackIDs  []int64   `json:"seed_track_ids,omitempty"`
+	NowPlaying    *TrackRef `json:"now_playing"`
 	// History is recently played/skipped tracks (oldest → newest), capped for SPA.
 	History        []TrackRef   `json:"history,omitempty"`
 	Queue          []TrackRef   `json:"queue"`
@@ -223,12 +229,14 @@ func (w *Worker) Create(ctx context.Context, userID, seedTrackID int64) (*Live, 
 }
 
 // CreateAlbum starts a finite album playthrough from ordered track IDs (duplicates
-// already filtered by the caller). Does not ANN-refill; stops when the queue ends.
-func (w *Worker) CreateAlbum(ctx context.Context, userID int64, trackIDs []int64) (*Live, error) {
-	_ = ctx
+// already filtered by the caller). Does not ANN-refill while album tracks remain.
+// Without continueRadio it stops when the queue ends; with it, the session turns
+// into a radio station seeded from the album when the last track starts.
+func (w *Worker) CreateAlbum(ctx context.Context, userID int64, trackIDs []int64, continueRadio bool) (*Live, error) {
 	if len(trackIDs) == 0 {
 		return nil, fmt.Errorf("album has no playable tracks")
 	}
+	var withVectors []int64
 	for _, id := range trackIDs {
 		t, err := w.DB.GetTrack(id)
 		if err != nil {
@@ -236,6 +244,11 @@ func (w *Worker) CreateAlbum(ctx context.Context, userID int64, trackIDs []int64
 		}
 		if t == nil || t.MissingAt.Valid {
 			return nil, fmt.Errorf("track %d not found", id)
+		}
+		if continueRadio {
+			if v, err := w.DB.GetTrackVector(id); err == nil && v != nil && v.Status == db.VecReady && len(v.Embedding) > 0 {
+				withVectors = append(withVectors, id)
+			}
 		}
 	}
 
@@ -249,6 +262,11 @@ func (w *Worker) CreateAlbum(ctx context.Context, userID int64, trackIDs []int64
 	if _, err := w.DB.CreateListeningSessionKind(sid, userID, seed, db.SessionKindAlbum); err != nil {
 		return nil, err
 	}
+	if continueRadio {
+		if err := w.DB.SetListeningSessionMode(sid, db.SessionKindAlbum, true); err != nil {
+			return nil, err
+		}
+	}
 
 	now := time.Now().UTC()
 	live := &Live{
@@ -258,6 +276,8 @@ func (w *Worker) CreateAlbum(ctx context.Context, userID int64, trackIDs []int64
 		SeedTrackIDs:    []int64{seed},
 		Status:          db.SessionStatusPlaying,
 		Kind:            db.SessionKindAlbum,
+		ContinueRadio:   continueRadio,
+		ContinueSeeds:   spreadSeeds(withVectors, MaxSessionSeeds),
 		NowPlayingID:    seed,
 		Pinned:          map[int64]struct{}{},
 		Sources:         map[int64]string{},
@@ -273,6 +293,10 @@ func (w *Worker) CreateAlbum(ctx context.Context, userID int64, trackIDs []int64
 	}
 	live.Queue = append([]int64(nil), rest...)
 	w.onTrackStarted(live, seed, "album")
+	// A one-track album starts on its last track: continue as radio right away.
+	if w.continueAsRadioLocked(live) {
+		_ = w.fillQueue(ctx, live)
+	}
 	_ = w.persist(live, "")
 
 	w.mu.Lock()
@@ -284,6 +308,44 @@ func (w *Worker) CreateAlbum(ctx context.Context, userID int64, trackIDs []int64
 	}
 	_, _ = w.DB.InsertPlaybackEvent(userID, seed, sid)
 	return live, nil
+}
+
+// spreadSeeds picks up to max ids spread evenly across ids (keeping their order),
+// so a long album seeds radio from its whole length rather than its first tracks.
+func spreadSeeds(ids []int64, max int) []int64 {
+	if len(ids) <= max {
+		return append([]int64(nil), ids...)
+	}
+	out := make([]int64, 0, max)
+	for i := 0; i < max; i++ {
+		out = append(out, ids[i*len(ids)/max])
+	}
+	return out
+}
+
+// continueAsRadioLocked turns an album session whose queue has run out into a
+// radio station when the user chose "continue as radio". The album tracks seed
+// the station (multi-seed centroid); played tracks stay excluded via Recent.
+// Caller holds live.mu (or owns an unpublished Live); the caller refills the queue.
+func (w *Worker) continueAsRadioLocked(live *Live) bool {
+	if live.Kind != db.SessionKindAlbum || !live.ContinueRadio || len(live.Queue) > 0 ||
+		live.Status == db.SessionStatusStopped {
+		return false
+	}
+	seeds := append([]int64(nil), live.ContinueSeeds...)
+	if len(seeds) == 0 && live.NowPlayingID > 0 {
+		seeds = []int64{live.NowPlayingID}
+	}
+	if len(seeds) == 0 {
+		return false
+	}
+	live.Kind = db.SessionKindRadio
+	live.ContinueRadio = false
+	live.ContinueSeeds = nil
+	live.SeedTrackIDs = seeds
+	live.SeedTrackID = seeds[0]
+	_ = w.DB.SetListeningSessionMode(live.ID, db.SessionKindRadio, false)
+	return true
 }
 
 func (w *Worker) ensurePinned(live *Live) {
@@ -756,6 +818,7 @@ func (w *Worker) get(sessionID string, userID int64, asAdmin bool) (*Live, error
 		SeedTrackIDs:    seeds,
 		Status:          row.Status,
 		Kind:            row.Kind,
+		ContinueRadio:   row.ContinueRadio,
 		NowPlayingID:    nullInt64(row.NowPlayingID),
 		Queue:           queue,
 		Pinned:          map[int64]struct{}{},
@@ -800,6 +863,8 @@ func (w *Worker) Advance(ctx context.Context, live *Live) error {
 
 func (w *Worker) advanceLocked(ctx context.Context, live *Live) error {
 	if len(live.Queue) == 0 {
+		// Album queue emptied early (e.g. tracks removed): continue as radio now.
+		w.continueAsRadioLocked(live)
 		if live.Kind != db.SessionKindAlbum {
 			// fillQueueFrom locks internally — must not call while holding live.mu.
 			live.mu.Unlock()
@@ -855,6 +920,11 @@ func (w *Worker) advanceLocked(ctx context.Context, live *Live) error {
 	}
 	if w.OnAdvance != nil {
 		go w.OnAdvance(sid, next)
+	}
+	// Last album track just started: switch to radio so the refill below queues
+	// the station's first tracks while this one plays (no gap at album end).
+	if w.continueAsRadioLocked(live) {
+		_ = w.persist(live, "")
 	}
 	w.scheduleQueueRefill(live, 0)
 	// Playback history insert outside the hot path callers still hold live.mu.
@@ -1153,7 +1223,6 @@ func (w *Worker) RemoveFromQueue(ctx context.Context, live *Live, trackID int64)
 	return nil
 }
 
-
 // ReorderQueue rebuilds the pinned front-of-queue order to match trackIDs
 // (front to back). Unknown / no-longer-queued ids are ignored rather than
 // erroring so a stale client reorder cannot brick the queue. Auto-filled
@@ -1289,6 +1358,7 @@ func (w *Worker) ToStatus(live *Live) StatusDTO {
 		UserID:         live.UserID,
 		Status:         live.Status,
 		Kind:           live.Kind,
+		ContinueRadio:  live.ContinueRadio,
 		SeedTrackID:    live.SeedTrackID,
 		SeedTrackIDs:   append([]int64(nil), live.SeedTrackIDs...),
 		HLSURL:         fmt.Sprintf("/api/v1/sessions/%s/hls/index.m3u8", live.ID),

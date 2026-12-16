@@ -34,7 +34,7 @@ func TestCreateAlbumNoANNRefill(t *testing.T) {
 		ids = append(ids, id)
 	}
 	w := session.NewWorker(catalog, nil, 8, 12)
-	live, err := w.CreateAlbum(context.Background(), u.ID, ids)
+	live, err := w.CreateAlbum(context.Background(), u.ID, ids, false)
 	if err != nil {
 		t.Fatal(err)
 	}

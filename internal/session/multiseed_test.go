@@ -136,7 +136,7 @@ func TestAddSeedGrowsListAndRejects(t *testing.T) {
 		t.Fatalf("cap: %v seeds=%v", err, w.ToStatus(live).SeedTrackIDs)
 	}
 
-	album, err := w.CreateAlbum(context.Background(), u.ID, []int64{seed1, seed2})
+	album, err := w.CreateAlbum(context.Background(), u.ID, []int64{seed1, seed2}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

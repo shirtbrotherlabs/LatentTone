@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-15
+// Last-Modified: 2026-12-15
 
 package db
 
@@ -19,7 +20,10 @@ type RadioPrefs struct {
 	ArtistPenalty  bool    `json:"artist_penalty"`
 	BoundedRandom  bool    `json:"bounded_random"`
 	JitterAlpha    float64 `json:"jitter_alpha"`
-	UpdatedAt      string  `json:"updated_at,omitempty"`
+	// AlbumContinueRadio is the sticky "keep playing radio after the album" choice
+	// from the album page (default off).
+	AlbumContinueRadio bool   `json:"album_continue_radio"`
+	UpdatedAt          string `json:"updated_at,omitempty"`
 }
 
 // DefaultRadioPrefs returns product defaults (all diversification strategies ON).
@@ -39,12 +43,13 @@ func DefaultRadioPrefs(userID int64) RadioPrefs {
 func (d *DB) GetRadioPrefs(userID int64) (RadioPrefs, error) {
 	def := DefaultRadioPrefs(userID)
 	row := d.SQL.QueryRow(`
-SELECT user_id, radio_bridge, artist_cooldown, query_jitter, artist_penalty, bounded_random, jitter_alpha, updated_at
+SELECT user_id, radio_bridge, artist_cooldown, query_jitter, artist_penalty, bounded_random, jitter_alpha,
+       album_continue_radio, updated_at
 FROM user_radio_prefs WHERE user_id = ?`, userID)
 	var p RadioPrefs
-	var bridge, cool, jitter, penalty, bounded int
+	var bridge, cool, jitter, penalty, bounded, albumContinue int
 	err := row.Scan(
-		&p.UserID, &bridge, &cool, &jitter, &penalty, &bounded, &p.JitterAlpha, &p.UpdatedAt,
+		&p.UserID, &bridge, &cool, &jitter, &penalty, &bounded, &p.JitterAlpha, &albumContinue, &p.UpdatedAt,
 	)
 	if err == sql.ErrNoRows {
 		return def, nil
@@ -57,6 +62,7 @@ FROM user_radio_prefs WHERE user_id = ?`, userID)
 	p.QueryJitter = jitter != 0
 	p.ArtistPenalty = penalty != 0
 	p.BoundedRandom = bounded != 0
+	p.AlbumContinueRadio = albumContinue != 0
 	if p.JitterAlpha <= 0 {
 		p.JitterAlpha = def.JitterAlpha
 	}
@@ -74,8 +80,9 @@ func (d *DB) UpsertRadioPrefs(p RadioPrefs) (RadioPrefs, error) {
 	now := Now()
 	_, err := d.SQL.Exec(`
 INSERT INTO user_radio_prefs (
-  user_id, radio_bridge, artist_cooldown, query_jitter, artist_penalty, bounded_random, jitter_alpha, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  user_id, radio_bridge, artist_cooldown, query_jitter, artist_penalty, bounded_random, jitter_alpha,
+  album_continue_radio, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
   radio_bridge = VALUES(radio_bridge),
   artist_cooldown = VALUES(artist_cooldown),
@@ -83,6 +90,7 @@ ON DUPLICATE KEY UPDATE
   artist_penalty = VALUES(artist_penalty),
   bounded_random = VALUES(bounded_random),
   jitter_alpha = VALUES(jitter_alpha),
+  album_continue_radio = VALUES(album_continue_radio),
   updated_at = VALUES(updated_at)`,
 		p.UserID,
 		boolInt(p.RadioBridge),
@@ -91,6 +99,7 @@ ON DUPLICATE KEY UPDATE
 		boolInt(p.ArtistPenalty),
 		boolInt(p.BoundedRandom),
 		p.JitterAlpha,
+		boolInt(p.AlbumContinueRadio),
 		now,
 	)
 	if err != nil {

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-16
- * Last-modified: 2026-12-10
+ * Last-modified: 2026-12-15
  */
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -259,7 +259,19 @@ export function AlbumDetail() {
   const [tracks, setTracks] = useState<CatalogTrack[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [continueRadio, setContinueRadio] = useState(false);
   const { startRadio, playAlbum, starting } = usePlayer();
+  useEffect(() => {
+    // Sticky per user: the toggle opens the way it was last left.
+    void api
+      .getRadioPrefs()
+      .then((p) => setContinueRadio(!!p.album_continue_radio))
+      .catch(() => {});
+  }, []);
+  const onContinueRadio = (on: boolean) => {
+    setContinueRadio(on);
+    void api.patchRadioPrefs({ album_continue_radio: on }).catch(() => {});
+  };
   useEffect(() => {
     const n = Number(id);
     if (!n) return;
@@ -298,7 +310,7 @@ export function AlbumDetail() {
                 disabled={busy || starting}
                 onClick={() => {
                   setBusy(true);
-                  void playAlbum(album.id)
+                  void playAlbum(album.id, continueRadio)
                     .then(() => navigate("/now-playing"))
                     .catch((e) => setError(e instanceof Error ? e.message : "failed"))
                     .finally(() => setBusy(false));
@@ -318,6 +330,18 @@ export function AlbumDetail() {
               </button>
             ) : null}
           </div>
+          {playable[0] ? (
+            <label className="toggle-switch" title="After the last track, keep playing a radio station seeded from this album">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={continueRadio}
+                onChange={(e) => onContinueRadio(e.target.checked)}
+              />
+              <span className="toggle-switch-track" aria-hidden />
+              <span>Continue as radio after the album</span>
+            </label>
+          ) : null}
         </div>
       </div>
       <TrackTable

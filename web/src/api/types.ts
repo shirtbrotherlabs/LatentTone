@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-16
- * Last-modified: 2026-07-28
+ * Last-modified: 2026-12-15
  */
 
 export type User = {
@@ -32,6 +32,8 @@ export type SessionStatus = {
   status: string;
   /** radio = affinity station; album = finite album playthrough */
   kind?: string;
+  /** Album session that will continue as radio after its last track. */
+  continue_radio?: boolean;
   seed_track_id: number;
   /** Ordered unique seed track ids (multi-seed radio); primary is first. */
   seed_track_ids?: number[];
@@ -144,6 +146,8 @@ export type CreateSessionSeed = {
   seed_playlist_id?: number;
   seed_album_id?: number;
   mode?: "radio" | "album";
+  /** Album mode: keep playing a station seeded from the album after it ends (saved as the sticky pref). */
+  continue_radio?: boolean;
 };
 
 export type PlaylistHeader = {
@@ -247,6 +251,8 @@ export type RadioPrefs = {
   artist_penalty: boolean;
   bounded_random: boolean;
   jitter_alpha: number;
+  /** Sticky album-page choice: continue as radio after the album ends. */
+  album_continue_radio?: boolean;
   updated_at?: string;
 };
 
@@ -259,6 +265,7 @@ export type RadioPrefsPatch = Partial<
     | "artist_penalty"
     | "bounded_random"
     | "jitter_alpha"
+    | "album_continue_radio"
   >
 >;
 
