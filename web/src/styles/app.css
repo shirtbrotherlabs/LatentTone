@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-17
- * Last-modified: 2026-12-15
+ * Last-modified: 2026-12-17
  */
 
 @import "./tokens.css";
@@ -741,6 +741,20 @@ textarea {
   color: var(--accent-strong);
   text-decoration: underline;
   text-underline-offset: 0.15em;
+}
+
+/* Artist / album / year links in tables and detail headers: visibly clickable at rest. */
+.meta-link {
+  text-decoration: underline dotted;
+  text-decoration-color: rgba(255, 255, 255, 0.3);
+  text-underline-offset: 0.2em;
+}
+
+.meta-link:hover,
+.meta-link:focus-visible {
+  color: var(--accent-strong);
+  text-decoration: underline solid;
+  text-decoration-color: currentColor;
 }
 
 .fp-controls {

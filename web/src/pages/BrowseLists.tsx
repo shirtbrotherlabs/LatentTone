@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-16
- * Last-modified: 2026-12-15
+ * Last-modified: 2026-12-17
  */
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import type { CatalogAlbum, CatalogArtist, CatalogTrack, NeighborTrack } from "../api/types";
@@ -43,6 +43,16 @@ function seededShuffle<T>(items: T[], seed: number): T[] {
 function artistLetter(name: string): string {
   const ch = (name.trim()[0] || "#").toUpperCase();
   return ch >= "A" && ch <= "Z" ? ch : "#";
+}
+
+/** Artist / album / year text that links to its library page when the id is known. */
+function MetaLink({ to, children }: { to?: string; children: ReactNode }) {
+  if (!to) return <>{children}</>;
+  return (
+    <Link className="fp-link meta-link" to={to}>
+      {children}
+    </Link>
+  );
 }
 
 function CoverThumb({ url, label }: { url?: string; label: string }) {
@@ -299,8 +309,15 @@ export function AlbumDetail() {
             {album.title}
           </h2>
           <p className="muted">
-            {album.artist}
-            {album.year ? ` · ${album.year}` : ""}
+            <MetaLink to={album.artist_id ? `/library/artists/${album.artist_id}` : undefined}>
+              {album.artist}
+            </MetaLink>
+            {album.year ? (
+              <>
+                {" · "}
+                <MetaLink to={`/library/years/${album.year}`}>{album.year}</MetaLink>
+              </>
+            ) : null}
           </p>
           <div className="detail-actions" style={{ marginTop: "0.75rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             {playable[0] ? (
@@ -523,8 +540,19 @@ export function TrackDetailPage() {
             {track.title}
           </h2>
           <p className="muted">
-            {track.artist} · {track.album}
-            {track.year ? ` · ${track.year}` : ""}
+            <MetaLink to={track.artist_id ? `/library/artists/${track.artist_id}` : undefined}>
+              {track.artist}
+            </MetaLink>
+            {" · "}
+            <MetaLink to={track.album_id ? `/library/albums/${track.album_id}` : undefined}>
+              {track.album}
+            </MetaLink>
+            {track.year ? (
+              <>
+                {" · "}
+                <MetaLink to={`/library/years/${track.year}`}>{track.year}</MetaLink>
+              </>
+            ) : null}
           </p>
           {track.genres ? <p className="muted">{track.genres}</p> : null}
           <div className="toolbar" style={{ marginTop: "0.75rem" }}>

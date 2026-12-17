@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-17
- * Last-modified: 2026-07-27
+ * Last-modified: 2026-12-17
  */
 
 import type { CSSProperties, ReactNode } from "react";
@@ -130,7 +130,7 @@ export function TrackTable({
               {showArtist ? (
                 <td className="track-meta">
                   {t.artist_id ? (
-                    <Link className="fp-link" to={`/library/artists/${t.artist_id}`}>
+                    <Link className="fp-link meta-link" to={`/library/artists/${t.artist_id}`}>
                       {t.artist}
                     </Link>
                   ) : (
@@ -141,7 +141,7 @@ export function TrackTable({
               {showAlbum ? (
                 <td className="track-meta">
                   {t.album_id ? (
-                    <Link className="fp-link" to={`/library/albums/${t.album_id}`}>
+                    <Link className="fp-link meta-link" to={`/library/albums/${t.album_id}`}>
                       {t.album}
                     </Link>
                   ) : (
@@ -149,7 +149,17 @@ export function TrackTable({
                   )}
                 </td>
               ) : null}
-              {showYear ? <td className="track-meta track-table-year-col">{t.year ?? "—"}</td> : null}
+              {showYear ? (
+                <td className="track-meta track-table-year-col">
+                  {t.year ? (
+                    <Link className="fp-link meta-link" to={`/library/years/${t.year}`}>
+                      {t.year}
+                    </Link>
+                  ) : (
+                    "—"
+                  )}
+                </td>
+              ) : null}
               <td className="track-meta track-table-duration-col">{formatDuration(t.duration_ms)}</td>
               <td className="track-meta track-table-plays-col">{plays}</td>
               <td className="track-table-rating-col">
