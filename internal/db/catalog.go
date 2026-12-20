@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-15
-// Last-Modified: 2026-12-10
+// Last-Modified: 2026-12-17
 
 package db
 
@@ -588,6 +588,19 @@ type Track struct {
 // CoverPath is a representative album cover (first album with a cover, by year/title).
 // Uses EXISTS (not JOIN) so the planner can use idx_tracks_album_missing per album.
 func (d *DB) ListArtists() ([]Artist, error) {
+	return d.ListArtistsBy(BrowseOrder{})
+}
+
+// ListArtistsBy lists artists by sort name or, with order.Recent, newest
+// addition first (the artist's most recently catalogued track). A shuffle is
+// left to the caller: the full artist list is returned either way.
+func (d *DB) ListArtistsBy(order BrowseOrder) ([]Artist, error) {
+	orderBy := "COALESCE(a.name_sort, a.name)"
+	if order.Recent {
+		orderBy = `(SELECT MAX(` + addedAt + `) FROM albums al2
+  JOIN tracks t ON t.album_id = al2.id
+  WHERE al2.artist_id = a.id AND t.missing_at IS NULL) DESC, ` + orderBy
+	}
 	rows, err := d.SQL.Query(`
 SELECT a.id, a.name,
   (SELECT al.cover_path
@@ -609,7 +622,7 @@ WHERE EXISTS (
       WHERE t.album_id = al.id AND t.missing_at IS NULL
     )
 )
-ORDER BY COALESCE(a.name_sort, a.name)`)
+ORDER BY ` + orderBy)
 	if err != nil {
 		return nil, err
 	}
@@ -724,7 +737,7 @@ WHERE t.id = ?`, id)
 
 // ListTracks returns recent non-missing tracks (browse index).
 func (d *DB) ListTracks(limit int) ([]Track, error) {
-	return d.ListTracksFiltered(limit, "", 0, 0)
+	return d.ListTracksFiltered(limit, "", 0, BrowseOrder{})
 }
 
 // ListSeedSuggestions returns up to limit random non-missing tracks for Now Playing
@@ -797,7 +810,7 @@ LIMIT ?`
 // year == 0 means any year. q is matched case-insensitively against title/artist/album.
 // A non-zero shuffleSeed returns a random sample of the matches in a random order
 // that is repeatable for the same seed, instead of the first limit tracks by title.
-func (d *DB) ListTracksFiltered(limit int, q string, year int, shuffleSeed int64) ([]Track, error) {
+func (d *DB) ListTracksFiltered(limit int, q string, year int, order BrowseOrder) ([]Track, error) {
 	if limit <= 0 {
 		limit = 200
 	}
@@ -829,7 +842,8 @@ FROM tracks t
 LEFT JOIN albums al ON al.id = t.album_id
 LEFT JOIN artists a ON a.id = al.artist_id
 WHERE ` + strings.Join(where, " AND ") + `
-ORDER BY ` + browseOrder(shuffleSeed, "t.title") + `
+ORDER BY ` + order.sql("t.title",
+		addedAt+" DESC, t.album_id, t.disc_number, t.track_number, t.id") + `
 LIMIT ?`
 	rows, err := d.SQL.Query(sqlStr, args...)
 	if err != nil {
@@ -839,9 +853,9 @@ LIMIT ?`
 	return scanTracks(rows)
 }
 
-// ListAlbums returns albums with at least one non-missing track, by title or,
-// for a non-zero shuffleSeed, a random sample in a repeatable random order.
-func (d *DB) ListAlbums(limit int, shuffleSeed int64) ([]Album, error) {
+// ListAlbums returns albums with at least one non-missing track, in the given
+// order (by title, a repeatable random sample, or most recently added first).
+func (d *DB) ListAlbums(limit int, order BrowseOrder) ([]Album, error) {
 	if limit <= 0 {
 		limit = 500
 	}
@@ -853,7 +867,8 @@ SELECT al.id, al.artist_id, al.title, al.year, al.cover_path, COALESCE(a.name, '
 FROM albums al
 LEFT JOIN artists a ON a.id = al.artist_id
 WHERE EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.missing_at IS NULL)
-ORDER BY `+browseOrder(shuffleSeed, "al.title")+`
+ORDER BY `+order.sql("al.title",
+		"(SELECT MAX("+addedAt+") FROM tracks t WHERE t.album_id = al.id AND t.missing_at IS NULL) DESC, al.title")+`
 LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -870,16 +885,26 @@ type YearCount struct {
 
 // ListYears returns distinct release years (track year, falling back to album year) with track counts.
 func (d *DB) ListYears() ([]YearCount, error) {
+	return d.ListYearsBy(BrowseOrder{})
+}
+
+// ListYearsBy lists release years newest first or, with order.Recent, by the
+// most recent addition of a track from that year.
+func (d *DB) ListYearsBy(order BrowseOrder) ([]YearCount, error) {
+	orderBy := "y.year DESC"
+	if order.Recent {
+		orderBy = "MAX(y.added) DESC, y.year DESC"
+	}
 	rows, err := d.SQL.Query(`
 SELECT y.year, COUNT(*) AS n
 FROM (
-  SELECT COALESCE(t.year, al.year) AS year
+  SELECT COALESCE(t.year, al.year) AS year, ` + addedAt + ` AS added
   FROM tracks t
   LEFT JOIN albums al ON al.id = t.album_id
   WHERE t.missing_at IS NULL AND COALESCE(t.year, al.year) IS NOT NULL
 ) y
 GROUP BY y.year
-ORDER BY y.year DESC`)
+ORDER BY ` + orderBy)
 	if err != nil {
 		return nil, err
 	}
@@ -897,7 +922,7 @@ ORDER BY y.year DESC`)
 
 // ListTracksByYear lists tracks whose release year matches (track year, else album year).
 func (d *DB) ListTracksByYear(year, limit int) ([]Track, error) {
-	return d.ListTracksFiltered(limit, "", year, 0)
+	return d.ListTracksFiltered(limit, "", year, BrowseOrder{})
 }
 
 // Counts returns basic catalog counts.
@@ -961,12 +986,26 @@ func FormatDuration(ms sql.NullInt64) string {
 	return fmt.Sprintf("%d:%02d", sec/60, sec%60)
 }
 
-// browseOrder is the ORDER BY expression for a browse list: column, or a seeded
-// RAND() so the same seed yields the same shuffle (e.g. when the user navigates
-// back to a shuffled list).
-func browseOrder(shuffleSeed int64, column string) string {
-	if shuffleSeed != 0 {
-		return "RAND(" + strconv.FormatInt(shuffleSeed, 10) + ")"
+// BrowseOrder is a library list's order: by name (the zero value), a seeded
+// random shuffle (ShuffleSeed != 0, repeatable for the same seed) or Recent,
+// newest catalogued first.
+type BrowseOrder struct {
+	ShuffleSeed int64
+	Recent      bool
+}
+
+// addedAt is a track's first-catalogued time cut to whole seconds, so the
+// mixed fractional precision of stored RFC3339 values sorts correctly.
+// catalogued_at is set once on insert and kept across rescans.
+const addedAt = "LEFT(t.catalogued_at, 19)"
+
+func (o BrowseOrder) sql(byName, recent string) string {
+	switch {
+	case o.ShuffleSeed != 0:
+		return "RAND(" + strconv.FormatInt(o.ShuffleSeed, 10) + ")"
+	case o.Recent:
+		return recent
+	default:
+		return byName
 	}
-	return column
 }

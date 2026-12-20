@@ -14,13 +14,13 @@ import { NeighborMindMap } from "../components/NeighborMindMap";
 import { TrackTable } from "../components/TrackTable";
 import { useBrowseScrollRestore } from "../hooks/useBrowseScrollRestore";
 import { usePlayer } from "../player/PlayerContext";
-import { useLibraryShuffle } from "./LibraryPage";
+import { useLibraryOrder } from "./LibraryPage";
 
 /** In-memory caches so Back can restore scroll before the network round-trip. */
-let artistsListCache: CatalogArtist[] | null = null;
-/** Keyed by shuffle seed (0 = by title) so Back to a shuffled list keeps its order. */
-let albumsListCache: { seed: number; albums: CatalogAlbum[] } | null = null;
-let yearsListCache: { year: number; count: number }[] | null = null;
+/** Keyed by order (shuffle seed, recent) so Back to a reordered list keeps its order. */
+let artistsListCache: { recent: boolean; artists: CatalogArtist[] } | null = null;
+let albumsListCache: { seed: number; recent: boolean; albums: CatalogAlbum[] } | null = null;
+let yearsListCache: { recent: boolean; years: { year: number; count: number }[] } | null = null;
 
 /** Fisher–Yates shuffle driven by a seeded PRNG (mulberry32), so a seed always gives the same order. */
 function seededShuffle<T>(items: T[], seed: number): T[] {
@@ -67,21 +67,32 @@ function CoverThumb({ url, label }: { url?: string; label: string }) {
 }
 
 export function ArtistsList() {
-  const [artists, setArtists] = useState<CatalogArtist[]>(() => artistsListCache ?? []);
+  const { shuffleSeed, recent } = useLibraryOrder();
+  const [artists, setArtists] = useState<CatalogArtist[]>(() =>
+    artistsListCache?.recent === recent ? artistsListCache.artists : [],
+  );
   const [error, setError] = useState<string | null>(null);
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
-  const shuffleSeed = useLibraryShuffle();
+  // The A–Z index and letter anchors only make sense in alphabetical order.
+  const alphabetical = !shuffleSeed && !recent;
   useBrowseScrollRestore("library/artists", artists.length > 0);
 
   useEffect(() => {
+    let cancelled = false;
     void api
-      .listArtists()
+      .listArtists(recent)
       .then((r) => {
-        artistsListCache = r.artists;
+        if (cancelled) return;
+        artistsListCache = { recent, artists: r.artists };
         setArtists(r.artists);
       })
-      .catch((e) => setError(e instanceof Error ? e.message : "failed"));
-  }, []);
+      .catch((e) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : "failed");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [recent]);
 
   const letters = useMemo(() => {
     const present = new Set(artists.map((a) => artistLetter(a.name)));
@@ -101,8 +112,8 @@ export function ArtistsList() {
 
   let lastLetter = "";
   return (
-    <div className={shuffleSeed ? "artist-browse artist-browse-shuffled" : "artist-browse"}>
-      {shuffleSeed ? null : (
+    <div className={alphabetical ? "artist-browse" : "artist-browse artist-browse-shuffled"}>
+      {!alphabetical ? null : (
         <nav className="alpha-index" aria-label="Artist alphabet index">
           {["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("")].map((l) => {
             const enabled = letters.includes(l);
@@ -123,8 +134,7 @@ export function ArtistsList() {
       <div className="cover-grid cover-grid-artists">
         {shown.map((a) => {
           const letter = artistLetter(a.name);
-          // Letter anchors only make sense in alphabetical order.
-          const showAnchor = !shuffleSeed && letter !== lastLetter;
+          const showAnchor = alphabetical && letter !== lastLetter;
           lastLetter = letter;
           return (
             <div key={a.id} className="artist-cell">
@@ -221,9 +231,11 @@ function albumTileMeta(al: CatalogAlbum): string {
 }
 
 export function AlbumsList() {
-  const shuffleSeed = useLibraryShuffle();
+  const { shuffleSeed, recent } = useLibraryOrder();
   const [albums, setAlbums] = useState<CatalogAlbum[]>(() =>
-    albumsListCache?.seed === shuffleSeed ? albumsListCache.albums : [],
+    albumsListCache?.seed === shuffleSeed && albumsListCache.recent === recent
+      ? albumsListCache.albums
+      : [],
   );
   const [error, setError] = useState<string | null>(null);
   useBrowseScrollRestore("library/albums", albums.length > 0);
@@ -232,10 +244,10 @@ export function AlbumsList() {
     // The library has more albums than one page; shuffle server-side so Random
     // samples the whole catalog, not just the first titles alphabetically.
     void api
-      .listAlbums(500, shuffleSeed)
+      .listAlbums(500, shuffleSeed, recent)
       .then((r) => {
         if (cancelled) return;
-        albumsListCache = { seed: shuffleSeed, albums: r.albums };
+        albumsListCache = { seed: shuffleSeed, recent, albums: r.albums };
         setAlbums(r.albums);
       })
       .catch((e) => {
@@ -244,7 +256,7 @@ export function AlbumsList() {
     return () => {
       cancelled = true;
     };
-  }, [shuffleSeed]);
+  }, [shuffleSeed, recent]);
   if (error) return <p className="error">{error}</p>;
   return (
     <div className="cover-grid">
@@ -384,24 +396,24 @@ export function TracksList() {
   const [q, setQ] = useState("");
   const [tracks, setTracks] = useState<CatalogTrack[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const shuffleSeed = useLibraryShuffle();
+  const { shuffleSeed, recent } = useLibraryOrder();
   const requestSeq = useRef(0);
 
   const load = (query = q) => {
     const seq = ++requestSeq.current;
     void api
-      .listTracks({ limit: 300, q: query || undefined, shuffleSeed })
+      .listTracks({ limit: 300, q: query || undefined, shuffleSeed, recent })
       .then((r) => {
         if (seq === requestSeq.current) setTracks(r.tracks);
       })
       .catch((e) => setError(e instanceof Error ? e.message : "failed"));
   };
 
-  // Reload on Random (keeping any search) and when the shuffle is cleared.
+  // Reload when the order changes (Random, Recently added), keeping any search.
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shuffleSeed]);
+  }, [shuffleSeed, recent]);
 
   const onSearch = (e: FormEvent) => {
     e.preventDefault();
@@ -427,25 +439,32 @@ export function TracksList() {
 }
 
 export function YearsList() {
-  const [years, setYears] = useState<{ year: number; count: number }[]>(
-    () => yearsListCache ?? [],
+  const { shuffleSeed, recent } = useLibraryOrder();
+  const [years, setYears] = useState<{ year: number; count: number }[]>(() =>
+    yearsListCache?.recent === recent ? yearsListCache.years : [],
   );
   const [error, setError] = useState<string | null>(null);
-  const shuffleSeed = useLibraryShuffle();
   const shown = useMemo(
     () => (shuffleSeed ? seededShuffle(years, shuffleSeed) : years),
     [years, shuffleSeed],
   );
   useBrowseScrollRestore("library/years", years.length > 0);
   useEffect(() => {
+    let cancelled = false;
     void api
-      .listYears()
+      .listYears(recent)
       .then((r) => {
-        yearsListCache = r.years;
+        if (cancelled) return;
+        yearsListCache = { recent, years: r.years };
         setYears(r.years);
       })
-      .catch((e) => setError(e instanceof Error ? e.message : "failed"));
-  }, []);
+      .catch((e) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : "failed");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [recent]);
   if (error) return <p className="error">{error}</p>;
   return (
     <div className="grid-list">

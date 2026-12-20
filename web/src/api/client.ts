@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-16
- * Last-modified: 2026-12-16
+ * Last-modified: 2026-12-17
  */
 
 import type {
@@ -80,6 +80,16 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(res.status, msg || "request failed");
   }
   return data as T;
+}
+
+/** Browse list order: a repeatable shuffle, newest additions first, or the default. */
+function setBrowseOrder(params: URLSearchParams, shuffleSeed: number, recent: boolean) {
+  if (shuffleSeed > 0) {
+    params.set("order", "random");
+    params.set("seed", String(shuffleSeed));
+  } else if (recent) {
+    params.set("order", "recent");
+  }
 }
 
 export const api = {
@@ -234,21 +244,24 @@ export const api = {
   embedStop() {
     return request<{ ok: boolean; running: boolean }>("/api/embed/stop", { method: "POST" });
   },
-  listArtists() {
-    return request<{ artists: CatalogArtist[] }>("/api/v1/catalog/artists");
+  /** recent: newest additions first (otherwise by name). */
+  listArtists(recent = false) {
+    return request<{ artists: CatalogArtist[] }>(
+      `/api/v1/catalog/artists${recent ? "?order=recent" : ""}`,
+    );
   },
   getArtist(id: number) {
     return request<{ id: number; name: string; albums: CatalogAlbum[] }>(
       `/api/v1/catalog/artists/${id}`,
     );
   },
-  /** shuffleSeed > 0 returns a random sample in an order repeatable for that seed. */
-  listAlbums(limit = 500, shuffleSeed = 0) {
+  /**
+   * shuffleSeed > 0 returns a random sample in an order repeatable for that seed;
+   * recent returns the newest additions first.
+   */
+  listAlbums(limit = 500, shuffleSeed = 0, recent = false) {
     const params = new URLSearchParams({ limit: String(limit) });
-    if (shuffleSeed > 0) {
-      params.set("order", "random");
-      params.set("seed", String(shuffleSeed));
-    }
+    setBrowseOrder(params, shuffleSeed, recent);
     return request<{ albums: CatalogAlbum[] }>(`/api/v1/catalog/albums?${params}`);
   },
   getAlbum(id: number) {
@@ -256,13 +269,12 @@ export const api = {
       `/api/v1/catalog/albums/${id}`,
     );
   },
-  listTracks(opts: { limit?: number; q?: string; year?: number; shuffleSeed?: number } = {}) {
+  listTracks(
+    opts: { limit?: number; q?: string; year?: number; shuffleSeed?: number; recent?: boolean } = {},
+  ) {
     const params = new URLSearchParams();
     if (opts.limit) params.set("limit", String(opts.limit));
-    if (opts.shuffleSeed && opts.shuffleSeed > 0) {
-      params.set("order", "random");
-      params.set("seed", String(opts.shuffleSeed));
-    }
+    setBrowseOrder(params, opts.shuffleSeed ?? 0, !!opts.recent);
     if (opts.q) params.set("q", opts.q);
     if (opts.year) params.set("year", String(opts.year));
     const qs = params.toString();
@@ -305,8 +317,11 @@ export const api = {
       signal ? { signal } : {},
     );
   },
-  listYears() {
-    return request<{ years: { year: number; count: number }[] }>("/api/v1/catalog/years");
+  /** recent: years with the newest additions first (otherwise newest year first). */
+  listYears(recent = false) {
+    return request<{ years: { year: number; count: number }[] }>(
+      `/api/v1/catalog/years${recent ? "?order=recent" : ""}`,
+    );
   },
   listTracksByYear(year: number, limit = 500) {
     return request<{ year: number; tracks: CatalogTrack[] }>(

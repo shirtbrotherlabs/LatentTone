@@ -3,18 +3,23 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Author: martinsah
  * Date: 2026-07-15
- * Last-modified: 2026-12-10
+ * Last-modified: 2026-12-17
  */
 
 import { useState } from "react";
 import { NavLink, Outlet, useLocation, useOutletContext } from "react-router-dom";
 
-/** Shared with the library list routes: 0 = normal order, otherwise the shuffle seed. */
-export type LibraryOutletContext = { shuffleSeed: number };
+/**
+ * Shared with the library list routes. shuffleSeed: 0 = not shuffled, otherwise
+ * the shuffle seed. recent: newest additions first. At most one is set.
+ */
+export type LibraryOutletContext = { shuffleSeed: number; recent: boolean };
 
-/** Shuffle seed for the current library list (0 when not shuffled). */
-export function useLibraryShuffle(): number {
-  return useOutletContext<LibraryOutletContext | undefined>()?.shuffleSeed ?? 0;
+/** Order for the current library list (by name when neither is set). */
+export function useLibraryOrder(): LibraryOutletContext {
+  return (
+    useOutletContext<LibraryOutletContext | undefined>() ?? { shuffleSeed: 0, recent: false }
+  );
 }
 
 function newSeed(): number {
@@ -30,8 +35,10 @@ const LIST_TABS = [
 
 export function LibraryPage() {
   const [shuffleSeed, setShuffleSeed] = useState(0);
+  // Recently added stays on while switching By tabs; Random is per list.
+  const [recent, setRecent] = useState(false);
   const { pathname } = useLocation();
-  // Random applies to the four list views, not to an artist/album/track/year detail page.
+  // Random and Recently added apply to the four list views, not to an artist/album/track/year detail page.
   const onList = LIST_TABS.some((t) => pathname.replace(/\/+$/, "") === t.to);
 
   return (
@@ -55,13 +62,30 @@ export function LibraryPage() {
             className={shuffleSeed ? "active" : undefined}
             aria-pressed={shuffleSeed !== 0}
             title={shuffleSeed ? "Shuffle again" : "Show this list in random order"}
-            onClick={() => setShuffleSeed(newSeed())}
+            onClick={() => {
+              setRecent(false);
+              setShuffleSeed(newSeed());
+            }}
           >
             Random
           </button>
         ) : null}
+        {onList ? (
+          <button
+            type="button"
+            className={recent ? "active" : undefined}
+            aria-pressed={recent}
+            title={recent ? "Back to the usual order" : "Show the newest additions first"}
+            onClick={() => {
+              setShuffleSeed(0);
+              setRecent((r) => !r);
+            }}
+          >
+            Recently added
+          </button>
+        ) : null}
       </div>
-      <Outlet context={{ shuffleSeed } satisfies LibraryOutletContext} />
+      <Outlet context={{ shuffleSeed, recent } satisfies LibraryOutletContext} />
     </section>
   );
 }

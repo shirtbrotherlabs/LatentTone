@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Author: martinsah
 // Date: 2026-07-16
-// Last-Modified: 2026-12-10
+// Last-Modified: 2026-12-17
 
 package web
 
@@ -60,7 +60,7 @@ func (s *Server) handleCatalogAPI(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCatalogArtists(w http.ResponseWriter, r *http.Request, rest []string) {
 	if len(rest) == 0 {
-		artists, err := s.DB.ListArtists()
+		artists, err := s.DB.ListArtistsBy(browseOrder(r))
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -101,7 +101,7 @@ func (s *Server) handleCatalogArtists(w http.ResponseWriter, r *http.Request, re
 func (s *Server) handleCatalogAlbums(w http.ResponseWriter, r *http.Request, rest []string) {
 	if len(rest) == 0 {
 		limit := queryInt(r, "limit", 500)
-		albums, err := s.DB.ListAlbums(limit, shuffleSeed(r))
+		albums, err := s.DB.ListAlbums(limit, browseOrder(r))
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -163,7 +163,7 @@ func (s *Server) handleCatalogTracks(w http.ResponseWriter, r *http.Request, res
 		}
 		q := r.URL.Query().Get("q")
 		year := queryInt(r, "year", 0)
-		tracks, err := s.DB.ListTracksFiltered(limit, q, year, shuffleSeed(r))
+		tracks, err := s.DB.ListTracksFiltered(limit, q, year, browseOrder(r))
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -258,7 +258,7 @@ func (s *Server) handleCatalogTrackNeighbors(w http.ResponseWriter, r *http.Requ
 
 func (s *Server) handleCatalogYears(w http.ResponseWriter, r *http.Request, rest []string) {
 	if len(rest) == 0 {
-		years, err := s.DB.ListYears()
+		years, err := s.DB.ListYearsBy(browseOrder(r))
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -471,15 +471,19 @@ func (s *Server) handleCatalogDuplicates(w http.ResponseWriter, r *http.Request,
 	})
 }
 
-// shuffleSeed returns the seed for a browse list requested with ?order=random:
-// the ?seed= value when given (so a client can repeat a shuffle), otherwise a
-// fresh random one. It returns 0 for the default title order.
-func shuffleSeed(r *http.Request) int64 {
-	if r.URL.Query().Get("order") != "random" {
-		return 0
+// browseOrder reads a browse list's ?order=: "recent" for most recently added
+// first, "random" for a shuffle (?seed= repeats one, otherwise a fresh seed is
+// picked), anything else for the default name order.
+func browseOrder(r *http.Request) db.BrowseOrder {
+	switch r.URL.Query().Get("order") {
+	case "recent":
+		return db.BrowseOrder{Recent: true}
+	case "random":
+		if seed, err := strconv.ParseInt(r.URL.Query().Get("seed"), 10, 64); err == nil && seed > 0 {
+			return db.BrowseOrder{ShuffleSeed: seed}
+		}
+		return db.BrowseOrder{ShuffleSeed: mathrand.Int63n(1<<31-1) + 1}
+	default:
+		return db.BrowseOrder{}
 	}
-	if seed, err := strconv.ParseInt(r.URL.Query().Get("seed"), 10, 64); err == nil && seed > 0 {
-		return seed
-	}
-	return mathrand.Int63n(1<<31-1) + 1
 }

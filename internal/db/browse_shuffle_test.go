@@ -29,7 +29,7 @@ func TestBrowseListsShuffleBySeed(t *testing.T) {
 
 	albumTitles := func(seed int64, limit int) []string {
 		t.Helper()
-		albums, err := catalog.ListAlbums(limit, seed)
+		albums, err := catalog.ListAlbums(limit, db.BrowseOrder{ShuffleSeed: seed})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -41,7 +41,7 @@ func TestBrowseListsShuffleBySeed(t *testing.T) {
 	}
 	trackTitles := func(seed int64, limit int) []string {
 		t.Helper()
-		tracks, err := catalog.ListTracksFiltered(limit, "", 0, seed)
+		tracks, err := catalog.ListTracksFiltered(limit, "", 0, db.BrowseOrder{ShuffleSeed: seed})
 		if err != nil {
 			t.Fatal(err)
 		}
